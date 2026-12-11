@@ -24,14 +24,19 @@ final class FailureMessage {
     record Candidate(Component component, List<String> whatDiffers, int misses) {
     }
 
-    /// The candidates are shown only if nothing matches and there is no near miss.
-    static String notExactlyOne(Locator<?> locator, MarkupContainer root,
-            List<? extends Component> matches, List<NearMiss> nearMisses, List<Candidate> candidates) {
+    /// The candidates are shown only if nothing matches and there is no near miss, the hints only
+    /// if several match.
+    static String notExactlyOne(Locator<?> locator, MarkupContainer root, List<? extends Component> matches,
+            List<NearMiss> nearMisses, List<Candidate> candidates, List<String> hints) {
         var message = new StringBuilder("Expected exactly one match for ")
             .append(locator).append(" in ").append(describe(root)).append(", but found ");
         if (!matches.isEmpty()) {
             message.append(matches.size()).append(':');
             appendList(message, matches.stream().map(match -> path(match, root)).toList(), MAX_MATCHES);
+            if (!hints.isEmpty()) {
+                message.append("\nTo pick one, add:");
+                hints.forEach(hint -> message.append("\n  - ").append(hint));
+            }
         } else {
             message.append("none.");
             if (!nearMisses.isEmpty()) {
@@ -75,7 +80,7 @@ final class FailureMessage {
     }
 
     /// The component's ids below the root, joined by `:`.
-    private static String path(Component component, MarkupContainer root) {
+    static String path(Component component, MarkupContainer root) {
         var path = new StringBuilder(component.getId());
         for (var parent = component.getParent(); parent != root; parent = parent.getParent()) {
             path.insert(0, ':').insert(0, parent.getId());

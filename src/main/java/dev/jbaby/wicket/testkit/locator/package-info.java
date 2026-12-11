@@ -220,6 +220,62 @@
 ///   - orders:1:customerName (is not in the row of Order[id=99]; has id "customerName")
 /// ```
 ///
+/// - R7.9 — Where `one` finds several matches and at least one of the hints of R7.10 to R7.12
+///   applies, the locator shall add the line `To pick one, add:` after the list of matches and
+///   list the hints, one line `  - <hint>` each, in the order of R7.10 to R7.12.
+///   _(why: the refinement that picks one match can usually be read off the matches, and
+///   working it out from their paths takes the reader longer than it takes the locator)_
+/// - R7.10 — Where exactly one of the matches is visible in hierarchy, the locator shall give
+///   the hint `.visible() for <path>, the only visible one`.
+///   _(why: a hidden duplicate, such as a feedback panel in a closed dialog, is the most common
+///   second match, and acting on it would fail anyway)_
+/// - R7.11 — Where there are at most 5 matches, the locator shall give a hint for each match
+///   that has a distinguishing ancestor, in tree order: `.inside(locate(<class name>.class))
+///   for <path>` if that alone picks the match, or else
+///   `.inside(locate(<class name>.class).withId("<id>")) for <path>` if that picks it. A hint
+///   picks a match when the locator, refined with it, matches only that match in the root.
+///   _(why: a hint is code the reader can paste, and scoping by type is how tests usually scope;
+///   the id is added only when the type alone doesn't pick the match)_
+/// - R7.12 — Where the locator has no `inRowOf`, and every match is in a row of its own and all
+///   those rows belong to the same repeater, the locator shall give the hint
+///   `.inRowOf(<element>) for the row you mean; each match is in a row of <repeater>`, where
+///   `<repeater>` is the repeater's class name followed by ` "<path>"`, or its class name alone
+///   if the repeater is the root.
+///   _(why: a row's element can't be written as code, but the reader knows which one they mean)_
+/// - R7.13 — If evaluating a criterion or reading a component's visibility throws while the
+///   locator works out a hint, then the locator shall leave that hint out.
+///   _(why: a failure message must not fail itself, as in R7.6)_
+///
+/// A match's **distinguishing ancestor** is its highest ancestor below the root that holds no
+/// other match. If that ancestor's id is a number, as a row's or a `RepeatingView` child's is,
+/// it is instead the highest ancestor below that one, and above the match, whose id isn't a
+/// number; and the match has none if there is no such ancestor.
+/// _(why: the highest such ancestor is where the paths part, usually a panel or form with a
+/// meaningful name; ids that are numbers say nothing and change with the data)_
+///
+/// A message with hints, for a checkout page whose dialog, closed, holds a second feedback
+/// panel:
+///
+/// ```
+/// Expected exactly one match for a FeedbackPanel in CheckoutPage, but found 2:
+///   - feedback
+///   - dialog:content:feedback
+/// To pick one, add:
+///   - .visible() for feedback, the only visible one
+///   - .inside(locate(ModalDialog.class)) for dialog:content:feedback
+/// ```
+///
+/// And for a page that shows a Ship link in each order's row:
+///
+/// ```
+/// Expected exactly one match for an AjaxLink with id "ship" in OrdersPage, but found 3:
+///   - orders:0:ship
+///   - orders:1:ship
+///   - orders:2:ship
+/// To pick one, add:
+///   - .inRowOf(<element>) for the row you mean; each match is in a row of ListView "orders"
+/// ```
+///
 /// ### R8: Name
 /// - R8.1 — Where `named` is given, the locator shall describe itself as `<name>, <description>`,
 ///   where `<description>` is what R6 describes.

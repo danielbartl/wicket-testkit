@@ -259,14 +259,17 @@ public final class Locator<T extends Component> {
     /// @param root the page or container to search, not a candidate itself
     /// @return the matching component
     /// @throws AssertionError if no component or several match; the message names the criteria,
-    ///     what was found and the near misses
+    ///     what was found and the near misses, or for several matches the refinements that would
+    ///     pick one
     public T one(MarkupContainer root) {
         var matches = all(root);
         if (matches.size() != 1) {
             var nearMisses = matches.isEmpty() ? nearMisses(root) : List.<FailureMessage.NearMiss>of();
             var candidates = matches.isEmpty() && nearMisses.isEmpty() ? candidates(root)
                 : List.<FailureMessage.Candidate>of();
-            throw new AssertionError(FailureMessage.notExactlyOne(this, root, matches, nearMisses, candidates));
+            var hints = matches.isEmpty() ? List.<String>of() : Hints.of(this, root, matches);
+            throw new AssertionError(
+                FailureMessage.notExactlyOne(this, root, matches, nearMisses, candidates, hints));
         }
         return matches.get(0);
     }
@@ -346,6 +349,12 @@ public final class Locator<T extends Component> {
     /// Whether this locator has a criterion besides its type.
     boolean isRefined() {
         return !criteria.isEmpty();
+    }
+
+    /// Whether this locator has an `inRowOf` criterion.
+    boolean isInRowOf() {
+        return criteria.stream()
+            .anyMatch(criterion -> criterion instanceof Criterion.InRowOf || criterion instanceof Criterion.InRowWhere);
     }
 
     /// Whether the component meets every criterion of this locator.

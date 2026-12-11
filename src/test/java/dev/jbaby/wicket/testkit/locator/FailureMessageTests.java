@@ -6,11 +6,14 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import dev.jbaby.wicket.testkit.fixtures.CheckoutPage;
 import dev.jbaby.wicket.testkit.fixtures.NoOpLink;
 import dev.jbaby.wicket.testkit.fixtures.Order;
 import dev.jbaby.wicket.testkit.fixtures.OrderFormPage;
 import dev.jbaby.wicket.testkit.fixtures.ShopPage;
 import dev.jbaby.wicket.testkit.fixtures.UserPanel;
+import java.util.HashSet;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
@@ -20,6 +23,8 @@ import org.apache.wicket.markup.html.basic.Label;
 import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.form.TextField;
 import org.apache.wicket.markup.html.link.Link;
+import org.apache.wicket.markup.html.list.ListView;
+import org.apache.wicket.markup.repeater.data.DataView;
 import org.apache.wicket.model.IModel;
 import org.apache.wicket.util.tester.WicketTester;
 import org.junit.jupiter.api.AfterEach;
@@ -132,7 +137,9 @@ class FailureMessageTests {
             Expected exactly one match for a Label with id "customer" in ListView "orders", but found 3:
               - 0:customer
               - 1:customer
-              - 2:customer""");
+              - 2:customer
+            To pick one, add:
+              - .inRowOf(<element>) for the row you mean; each match is in a row of ListView""");
     }
 
     @Test
@@ -425,5 +432,278 @@ class FailureMessageTests {
 
         // then
         assertThat(failure).hasMessage("Expected exactly one match for a Form in ShopPage, but found none.");
+    }
+
+    @Test
+    @DisplayName("R7.9 several matches: the message ends with the refinements that pick one, after the matches")
+    void givenTwoStatusLabelsOneOfThemInAClosedDialog_whenLocatingOne_thenTheMessageSaysHowToPickOne() {
+        // given
+        var status = locate(Label.class).withId("status");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> status.one(checkout));
+
+        // then
+        assertThat(failure).hasMessage("""
+            Expected exactly one match for a Label with id "status" in CheckoutPage, but found 2:
+              - status
+              - dialog:content:status
+            To pick one, add:
+              - .visible() for status, the only visible one
+              - .inside(locate(Dialog.class)) for dialog:content:status""");
+    }
+
+    @Test
+    @DisplayName("R7.9 several matches and no refinement that picks one: the message only lists the matches")
+    void givenCustomerLabelsInTheRowsOfTwoRepeaters_whenLocatingOne_thenTheMessageHasNoHints() {
+        // given
+        var customer = locate(Label.class).withId("customer");
+
+        // when
+        var failure = catchThrowable(() -> customer.one(page));
+
+        // then
+        assertThat(failure.getMessage()).doesNotContain("To pick one");
+    }
+
+    @Test
+    @DisplayName("R7.10 exactly one match is visible: the hint is visible()")
+    void givenAVisibleAndAHiddenStatusLabel_whenLocatingOne_thenTheHintPicksTheVisibleOne() {
+        // given
+        var status = locate(Label.class).withId("status");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> status.one(checkout));
+
+        // then
+        assertThat(failure.getMessage()).contains("\n  - .visible() for status, the only visible one\n");
+    }
+
+    @Test
+    @DisplayName("R7.10 more than one match is visible: there is no visible() hint")
+    void givenTwoVisibleStreetLabels_whenLocatingOne_thenThereIsNoVisibleHint() {
+        // given
+        var street = locate(Label.class).withId("street");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> street.one(checkout));
+
+        // then
+        assertThat(failure.getMessage()).doesNotContain(".visible()");
+    }
+
+    @Test
+    @DisplayName("R7.11 two ancestors of the same type: the inside hints name each by its type and id")
+    void givenStreetLabelsInTwoAddresses_whenLocatingOne_thenTheHintsNameEachAddressById() {
+        // given
+        var street = locate(Label.class).withId("street");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> street.one(checkout));
+
+        // then
+        assertThat(failure).hasMessage("""
+            Expected exactly one match for a Label with id "street" in CheckoutPage, but found 2:
+              - billing:street
+              - shipping:street
+            To pick one, add:
+              - .inside(locate(Address.class).withId("billing")) for billing:street
+              - .inside(locate(Address.class).withId("shipping")) for shipping:street""");
+    }
+
+    @Test
+    @DisplayName("R7.11 an ancestor whose id is a number is skipped for the one below it")
+    void givenCityLabelsInTheNumberedEntriesOfARepeatingView_whenLocatingOne_thenTheHintsNameTheAddressesInside() {
+        // given
+        var city = locate(Label.class).withId("city");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> city.one(checkout));
+
+        // then
+        assertThat(failure).hasMessage("""
+            Expected exactly one match for a Label with id "city" in CheckoutPage, but found 2:
+              - addressBook:1:home:city
+              - addressBook:2:work:city
+            To pick one, add:
+              - .inside(locate(Address.class).withId("home")) for addressBook:1:home:city
+              - .inside(locate(Address.class).withId("work")) for addressBook:2:work:city""");
+    }
+
+    @Test
+    @DisplayName("R7.11 a match whose ancestor picks no single match gets no inside hint")
+    void givenNoteLabelsInsideTwoContainersNamedBox_whenLocatingOne_thenOnlyTheGiftNoteGetsAHint() {
+        // given
+        var note = locate(Label.class).withId("note");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> note.one(checkout));
+
+        // then
+        assertThat(failure).hasMessage("""
+            Expected exactly one match for a Label with id "note" in CheckoutPage, but found 2:
+              - box:box:note
+              - gift:box:note
+            To pick one, add:
+              - .inside(locate(WebMarkupContainer.class).withId("gift")) for gift:box:note""");
+    }
+
+    @Test
+    @DisplayName("R7.11 a match without an ancestor below the root gets no inside hint")
+    void givenAStatusLabelRightBelowThePage_whenLocatingOne_thenItGetsNoInsideHint() {
+        // given
+        var status = locate(Label.class).withId("status");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> status.one(checkout));
+
+        // then
+        assertThat(failure.getMessage().lines())
+            .filteredOn(line -> line.startsWith("  - .inside("))
+            .noneMatch(line -> line.endsWith(" for status"));
+    }
+
+    @Test
+    @DisplayName("R7.11 more than 5 matches: there are no inside hints")
+    void givenEightLabelsOnTheCheckoutPage_whenLocatingOne_thenThereAreNoInsideHints() {
+        // given
+        var label = locate(Label.class);
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> label.one(checkout));
+
+        // then
+        assertThat(failure.getMessage()).startsWith(
+            "Expected exactly one match for a Label in CheckoutPage, but found 8:").doesNotContain(".inside(");
+    }
+
+    @Test
+    @DisplayName("R7.12 every match in a row of its own of a ListView: the hint is inRowOf")
+    void givenANumberLabelInEachRowOfTheOrders_whenLocatingOne_thenTheHintIsInRowOf() {
+        // given
+        var number = locate(Label.class).withId("number");
+
+        // when
+        var failure = catchThrowable(() -> number.one(page));
+
+        // then
+        assertThat(failure).hasMessage("""
+            Expected exactly one match for a Label with id "number" in ShopPage, but found 3:
+              - orders:0:number
+              - orders:1:number
+              - orders:2:number
+            To pick one, add:
+              - .inRowOf(<element>) for the row you mean; each match is in a row of ListView "orders\"""");
+    }
+
+    @Test
+    @DisplayName("R7.12 every match in a row of its own of a DataView: the hint is inRowOf")
+    void givenACustomerLabelInEachRowOfTheTable_whenLocatingOne_thenTheHintIsInRowOf() {
+        // given
+        var customer = locate(Label.class).withId("customer").inside(locate(DataView.class));
+
+        // when
+        var failure = catchThrowable(() -> customer.one(page));
+
+        // then
+        assertThat(failure.getMessage()).endsWith("""
+
+            To pick one, add:
+              - .inRowOf(<element>) for the row you mean; each match is in a row of DataView "table\"""");
+    }
+
+    @Test
+    @DisplayName("R7.12 the matches are in the rows of two repeaters: there is no inRowOf hint")
+    void givenCustomerLabelsInTheRowsOfAListViewAndADataView_whenLocatingOne_thenThereIsNoInRowOfHint() {
+        // given
+        var customer = locate(Label.class).withId("customer");
+
+        // when
+        var failure = catchThrowable(() -> customer.one(page));
+
+        // then
+        assertThat(failure.getMessage()).doesNotContain(".inRowOf(");
+    }
+
+    @Test
+    @DisplayName("R7.12 two matches in the same row: there is no inRowOf hint")
+    void givenACustomerAndANumberLabelInEachRow_whenLocatingOneLabelInTheOrders_thenThereIsNoInRowOfHint() {
+        // given
+        var label = locate(Label.class).inside(locate(ListView.class));
+
+        // when
+        var failure = catchThrowable(() -> label.one(page));
+
+        // then
+        assertThat(failure.getMessage()).doesNotContain(".inRowOf(");
+    }
+
+    @Test
+    @DisplayName("R7.12 a locator that already has inRowOf gets no inRowOf hint")
+    void givenALocatorForTheRowOfAnyOrder_whenLocatingOne_thenThereIsNoInRowOfHint() {
+        // given
+        var number = locate(Label.class).withId("number").inRowOf(Order.class, order -> true, "is any order");
+
+        // when
+        var failure = catchThrowable(() -> number.one(page));
+
+        // then
+        assertThat(failure.getMessage()).doesNotContain(".inRowOf(");
+    }
+
+    @Test
+    @DisplayName("R7.13 a component whose visibility can't be read leaves out the visible() hint")
+    void givenALabelWhoseVisibilityThrows_whenLocatingOne_thenTheMessageHasNoVisibleHint() {
+        // given
+        var root = new WebMarkupContainer("root");
+        root.add(new Label("shown", "Open"));
+        root.add(new Label("broken", "Closed") {
+            @Override
+            public boolean isVisible() {
+                throw new IllegalStateException("no session");
+            }
+        });
+
+        // when
+        var failure = catchThrowable(() -> locate(Label.class).one(root));
+
+        // then
+        assertThat(failure).hasMessage("""
+            Expected exactly one match for a Label in WebMarkupContainer "root", but found 2:
+              - shown
+              - broken""");
+    }
+
+    @Test
+    @DisplayName("R7.13 a criterion that throws while a hint is checked leaves out that hint")
+    void givenAPredicateThatThrowsWhenAskedASecondTime_whenLocatingOne_thenTheMessageHasNoInsideHints() {
+        // given
+        var asked = new HashSet<Component>();
+        Predicate<Label> onlyOnce = label -> {
+            if (!asked.add(label)) {
+                throw new IllegalStateException("asked twice");
+            }
+            return true;
+        };
+        var street = locate(Label.class).withId("street").matching(onlyOnce, "is asked only once");
+        var checkout = new CheckoutPage();
+
+        // when
+        var failure = catchThrowable(() -> street.one(checkout));
+
+        // then
+        assertThat(failure).hasMessage("""
+            Expected exactly one match for a Label with id "street" that is asked only once in CheckoutPage, \
+            but found 2:
+              - billing:street
+              - shipping:street""");
     }
 }
