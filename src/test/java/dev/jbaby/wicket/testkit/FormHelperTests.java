@@ -491,6 +491,189 @@ class FormHelperTests {
     }
 
     @Test
+    @DisplayName("R4.22 form takes the form's wicket:id")
+    void givenTheOrderFormsId_whenSubmittingTheFormUnchanged_thenTheInitialValuesAreSubmitted() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        form.submit();
+
+        // then
+        tester.assertLabel("result", "ACME from Austria via form");
+    }
+
+    @Test
+    @DisplayName("R4.22 form by wicket:id fails as form with the locator for that id does")
+    void givenTheIdOfAHiddenForm_whenFillingItIn_thenTheFailureSaysItIsNotVisible() {
+        // given
+        var hidden = "hidden";
+
+        // when
+        var failure = catchThrowable(() -> kit.form(hidden));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a Form with id \"hidden\" (at hidden): the component is not visible in hierarchy");
+    }
+
+    @Test
+    @DisplayName("R4.22 set takes the field's wicket:id")
+    void givenTheCustomerFieldsId_whenSettingGlobexAndSubmitting_thenTheCustomerIsGlobex() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        form.set("customer", "Globex").submit();
+
+        // then
+        tester.assertModelValue("order:customer", "Globex");
+    }
+
+    @Test
+    @DisplayName("R4.22 select takes the field's wicket:id")
+    void givenTheCountryFieldsId_whenSelectingIndexOneAndSubmitting_thenTheCountryIsGermany() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        form.select("country", 1).submit();
+
+        // then
+        tester.assertModelValue("order:details:country", "Germany");
+    }
+
+    @Test
+    @DisplayName("R4.22 choose takes the field's wicket:id")
+    void givenTheCountryFieldsId_whenChoosingSwitzerlandAndSubmitting_thenTheCountryIsSwitzerland() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        form.choose("country", "Switzerland").submit();
+
+        // then
+        tester.assertModelValue("order:details:country", "Switzerland");
+    }
+
+    @Test
+    @DisplayName("R4.22 chooseAll takes the field's wicket:id")
+    void givenTheExtrasFieldsId_whenChoosingSignatureAndInsurance_thenOnlyThoseTwoAreSelected() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        form.chooseAll("extras", "signature", "insurance").submit();
+
+        // then
+        assertThat(selected(extras)).containsExactlyInAnyOrder("insurance", "signature");
+    }
+
+    @Test
+    @DisplayName("R4.22 check takes the check box's wicket:id")
+    void givenTheGiftWrapCheckBoxsId_whenCheckingItAndSubmitting_thenGiftWrapIsTrue() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        form.check("giftWrap").submit();
+
+        // then
+        tester.assertModelValue("order:giftWrap", true);
+    }
+
+    @Test
+    @DisplayName("R4.22 uncheck takes the check box's wicket:id")
+    void givenACheckedGiftWrap_whenUncheckingItByIdAndSubmitting_thenGiftWrapIsFalse() {
+        // given
+        kit.form("order").check("giftWrap").submit();
+
+        // when
+        kit.form("order").uncheck("giftWrap").submit();
+
+        // then
+        tester.assertModelValue("order:giftWrap", false);
+    }
+
+    @Test
+    @DisplayName("R4.22 submit takes the button's wicket:id")
+    void givenACustomerSet_whenSubmittingThroughTheSaveButtonsId_thenTheFormIsSubmittedViaSave() {
+        // given
+        var form = kit.form("order").set("customer", "Globex");
+
+        // when
+        form.submit("save");
+
+        // then
+        tester.assertLabel("result", "Globex from Austria via save");
+    }
+
+    @Test
+    @DisplayName("R4.22 submit takes the wicket:id of an AjaxSubmitLink and submits through Ajax")
+    void givenACustomerSet_whenSubmittingThroughTheSendLinksId_thenTheResultIsSentByAjax() {
+        // given
+        var form = kit.form("order").set("customer", "Initech");
+
+        // when
+        form.submit("send");
+
+        // then
+        tester.assertLabel("result", "Initech from Austria via send");
+        tester.assertComponentOnAjaxResponse("result");
+    }
+
+    @Test
+    @DisplayName("R4.22 the form helper's ajax takes the component's wicket:id")
+    void givenGermanySelected_whenFiringChangeOnTheCountrysId_thenShippingShowsGermanyByAjax() {
+        // given
+        var form = kit.form("order").select("country", 1);
+
+        // when
+        form.ajax("country", "change");
+
+        // then
+        tester.assertLabel("shipping", "Shipping to Germany");
+        tester.assertComponentOnAjaxResponse("shipping");
+    }
+
+    @Test
+    @DisplayName("R4.22 a wicket:id of a component of another kind fails with the locator's near misses")
+    void givenTheIdOfATextField_whenCheckingIt_thenTheFailureSaysItIsATextField() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        var failure = catchThrowable(() -> form.check("customer"));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class).hasMessage("""
+            Expected exactly one match for a CheckBox with id "customer" in Form "order", but found none.
+            Near misses (all criteria but one):
+              - customer (is a TextField)
+              - giftWrap (has id "giftWrap")
+              - archived:insured (has id "insured")
+              - extra:fragile (has id "fragile")""");
+    }
+
+    @Test
+    @DisplayName("R4.22 submit by wicket:id fails on a component that doesn't submit a form")
+    void givenTheIdOfATextField_whenSubmittingThroughIt_thenTheFailureSaysItDoesNotSubmitAForm() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        var failure = catchThrowable(() -> form.submit("customer"));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class).hasMessage("""
+            Expected exactly one match for a Component with id "customer" that submits a form in Form "order", \
+            but found none.
+            Near misses (all criteria but one):
+              - customer (does not match "submits a form")""");
+    }
+
+    @Test
     @DisplayName("R3.4 the form helper's ajax fails if the component has no Ajax behavior for the event")
     void givenAFieldWithoutAChangeBehavior_whenFiringChange_thenTheFailureSaysSo() {
         // given
@@ -507,20 +690,36 @@ class FormHelperTests {
     }
 
     static Stream<Arguments> callsWithNull() {
+        Locator<TextField> noLocator = null;
+        String noId = null;
         return Stream.of(
-            call("set(null, value)", form -> form.set(null, "Globex"), "field"),
+            call("set(null locator, value)", form -> form.set(noLocator, "Globex"), "field"),
+            call("set(null id, value)", form -> form.set(noId, "Globex"), "field"),
             call("set(field, null)", form -> form.set(customer, null), "value"),
-            call("select(null, index)", form -> form.select(null, 1), "field"),
-            call("choose(null, choice)", form -> form.choose(null, "Germany"), "field"),
+            call("set(id, null)", form -> form.set("customer", null), "value"),
+            call("select(null locator, index)", form -> form.select(noLocator, 1), "field"),
+            call("select(null id, index)", form -> form.select(noId, 1), "field"),
+            call("choose(null locator, choice)", form -> form.choose((Locator<DropDownChoice>) null, "Germany"),
+                "field"),
+            call("choose(null id, choice)", form -> form.choose(noId, "Germany"), "field"),
             call("choose(field, null)", form -> form.choose(country, null), "choice"),
-            call("chooseAll(null, choices)", form -> form.chooseAll(null, "tracking"), "field"),
+            call("choose(id, null)", form -> form.choose("country", null), "choice"),
+            call("chooseAll(null locator, choices)",
+                form -> form.chooseAll((Locator<CheckBoxMultipleChoice>) null, "tracking"), "field"),
+            call("chooseAll(null id, choices)", form -> form.chooseAll(noId, "tracking"), "field"),
             call("chooseAll(field, null)", form -> form.chooseAll(extras, (Object[]) null), "choices"),
+            call("chooseAll(id, null)", form -> form.chooseAll("extras", (Object[]) null), "choices"),
             call("chooseAll(field, choice, null)", form -> form.chooseAll(extras, "tracking", null), "choices"),
-            call("check(null)", form -> form.check(null), "field"),
-            call("uncheck(null)", form -> form.uncheck(null), "field"),
-            call("submit(null)", form -> form.submit(null), "button"),
-            call("ajax(null, event)", form -> form.ajax(null, "change"), "component"),
-            call("ajax(component, null)", form -> form.ajax(country, null), "event"));
+            call("check(null locator)", form -> form.check((Locator<CheckBox>) null), "field"),
+            call("check(null id)", form -> form.check(noId), "field"),
+            call("uncheck(null locator)", form -> form.uncheck((Locator<CheckBox>) null), "field"),
+            call("uncheck(null id)", form -> form.uncheck(noId), "field"),
+            call("submit(null locator)", form -> form.submit((Locator<Button>) null), "button"),
+            call("submit(null id)", form -> form.submit(noId), "button"),
+            call("ajax(null locator, event)", form -> form.ajax(noLocator, "change"), "component"),
+            call("ajax(null id, event)", form -> form.ajax(noId, "change"), "component"),
+            call("ajax(component, null)", form -> form.ajax(country, null), "event"),
+            call("ajax(id, null)", form -> form.ajax("country", null), "event"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -543,10 +742,10 @@ class FormHelperTests {
             call("choose(field, null)", form -> form.choose(country, null), "choice"),
             call("chooseAll(field, null)", form -> form.chooseAll(extras, (Object[]) null), "choices"),
             call("set(field, null)", form -> form.set(customer, null), "value"),
-            call("select(null, index)", form -> form.select(null, 1), "field"),
-            call("check(null)", form -> form.check(null), "field"),
+            call("select(null, index)", form -> form.select((Locator<DropDownChoice>) null, 1), "field"),
+            call("check(null)", form -> form.check((Locator<CheckBox>) null), "field"),
             call("ajax(component, null)", form -> form.ajax(country, null), "event"),
-            call("submit(null)", form -> form.submit(null), "button"));
+            call("submit(null)", form -> form.submit((Locator<Button>) null), "button"));
     }
 
     @ParameterizedTest(name = "{0}")

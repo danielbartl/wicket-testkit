@@ -130,6 +130,20 @@ public final class WicketTestkit {
         return helper;
     }
 
+    /// Starts filling in the form with a `wicket:id`, as [#form(Locator)] does with
+    /// `locate(Form.class).withId(form)`.
+    ///
+    /// ```java
+    /// kit.form("order").set("customer", "ACME").submit("save");
+    /// ```
+    ///
+    /// @param form the `wicket:id` of the form
+    /// @return a helper that locates fields and buttons inside that form
+    /// @throws AssertionError if no form or several have the id, or as [#form(Locator)]
+    public FormHelper form(String form) {
+        return form(Locator.locate(Form.class).withId(notNull(form, "form")));
+    }
+
     /// Asserts a label's text, as `WicketTester.assertLabel` does.
     ///
     /// ```java

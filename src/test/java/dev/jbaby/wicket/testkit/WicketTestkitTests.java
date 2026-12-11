@@ -20,6 +20,7 @@ import org.apache.wicket.Component;
 import org.apache.wicket.ajax.markup.html.AjaxLink;
 import org.apache.wicket.markup.html.WebMarkupContainer;
 import org.apache.wicket.markup.html.basic.Label;
+import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.link.Link;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
 import org.apache.wicket.util.tester.WicketTester;
@@ -119,6 +120,7 @@ class WicketTestkitTests {
                 .hasMessage("The tester has not rendered a page yet.");
         }
 
+        @SuppressWarnings("rawtypes")
         static Stream<Arguments> callsWithNull() {
             Locator<Label> label = locate(Label.class);
             Locator<FeedbackPanel> feedback = locate(FeedbackPanel.class);
@@ -127,7 +129,8 @@ class WicketTestkitTests {
                 call("click(null)", kit -> kit.click(null), "link"),
                 call("ajax(null, event)", kit -> kit.ajax(null, "click"), "component"),
                 call("ajax(component, null)", kit -> kit.ajax(label, null), "event"),
-                call("form(null)", kit -> kit.form(null), "form"),
+                call("form(null locator)", kit -> kit.form((Locator<Form>) null), "form"),
+                call("form(null id)", kit -> kit.form((String) null), "form"),
                 call("assertLabel(null, text)", kit -> kit.assertLabel(null, "Orders"), "label"),
                 call("assertLabel(label, null)", kit -> kit.assertLabel(label, null), "expectedText"),
                 call("assertVisible(null)", kit -> kit.assertVisible(null), "component"),

@@ -21,7 +21,8 @@
 /// - `fill-in-form`: set field values, choose choices, check check boxes, fire Ajax events with
 ///   them and submit a form (`WicketTestkit.form`, `FormHelper.set`, `FormHelper.select`,
 ///   `FormHelper.choose`, `FormHelper.chooseAll`, `FormHelper.check`, `FormHelper.uncheck`,
-///   `FormHelper.ajax`, `FormHelper.submit`, and `FormHelper.formTester` for anything else)
+///   `FormHelper.ajax`, `FormHelper.submit`, and `FormHelper.formTester` for anything else),
+///   finding the form and its components by locator or by `wicket:id`
 /// - `assert`: assert about one component (`WicketTestkit.assertLabel`, `assertVisible`,
 ///   `assertInvisible`, `assertEnabled`, `assertDisabled`, `assertModelObject`,
 ///   `assertFeedback`, `assertFeedbackOn`, `assertNoFeedback`, `assertNoFeedbackOn`,
@@ -156,6 +157,40 @@
 ///   _(why: `12L` and `12` look alike, though a `Long` never equals an `Integer`)_
 /// - R4.21 — Where classes in the message of R4.20 have the same simple name, the form helper
 ///   shall name them by their full names.
+/// - R4.22 — Where `form` or a form helper method is given a `wicket:id` instead of a locator,
+///   it shall do what it does with the locator that the table below gives for that method,
+///   failure messages included.
+///   _(why: inside a form, the method already says what kind of component it acts on, and the
+///   form's few ids rarely repeat; the test then reads like the form)_
+///
+/// | Method | Locator for the `wicket:id` |
+/// |---|---|
+/// | `form` | `locate(Form.class).withId(id)` |
+/// | `set`, `select` | `locate(FormComponent.class).withId(id)` |
+/// | `choose` | `locate(AbstractChoice.class).withId(id)` |
+/// | `chooseAll` | `locate(ListMultipleChoice.class).withId(id)` |
+/// | `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
+/// | `submit` | `locate(Component.class).withId(id).matching(c -> c instanceof IFormSubmittingComponent, "submits a form")` |
+/// | the form helper's `ajax` | `locate(Component.class).withId(id)` |
+///
+/// The form of the README's example, by `wicket:id`:
+///
+/// ```java
+/// kit.form("order")
+///     .set("customer", "Globex")
+///     .choose("country", "Germany")
+///     .check("giftWrap")
+///     .submit("save");
+/// ```
+///
+/// And a failure, for a `wicket:id` of a component of another type:
+///
+/// ```
+/// Expected exactly one match for a CheckBox with id "customer" in Form "order", but found none.
+/// Near misses (all criteria but one):
+///   - customer (is a TextField)
+///   - giftWrap (has id "giftWrap")
+/// ```
 ///
 /// ### R5: Assert about one component
 /// - R5.1 — When `assertLabel` is called, the testkit shall check the located label's text as
@@ -306,6 +341,9 @@
 /// - the component started with `startComponentInPage` itself as the located component:
 ///   WicketTester's paths can't address it, only its descendants
 /// - a method for every WicketTester method: pass `pathOf` to the tester instead
+/// - a `wicket:id` instead of a locator for the testkit's own actions and assertions, such as
+///   `click` or `assertLabel`: on a whole page ids repeat, in rows, panels and dialogs, and these
+///   methods don't say what kind of component they act on; a locator says what the test means
 /// - file uploads: use `formTester()`
 /// - choosing a choice by the text it shows: `choose` takes the choice itself
 /// - comparing a `DataTable` with a table: its cells all have the id `cell`, so a header can't

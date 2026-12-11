@@ -5,6 +5,7 @@ import static dev.jbaby.wicket.testkit.WicketTestkit.notNull;
 import static dev.jbaby.wicket.testkit.WicketTestkit.prefix;
 import static dev.jbaby.wicket.testkit.WicketTestkit.requireAjaxBehavior;
 import static dev.jbaby.wicket.testkit.WicketTestkit.requireVisible;
+import static dev.jbaby.wicket.testkit.locator.Locator.locate;
 
 import static java.util.stream.Collectors.joining;
 
@@ -20,6 +21,7 @@ import org.apache.wicket.markup.html.form.CheckBox;
 import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.form.FormComponent;
 import org.apache.wicket.markup.html.form.FormComponentUpdatingBehavior;
+import org.apache.wicket.markup.html.form.IFormSubmittingComponent;
 import org.apache.wicket.markup.html.form.ListMultipleChoice;
 import org.apache.wicket.util.tester.FormTester;
 import org.apache.wicket.util.tester.WicketTester;
@@ -33,6 +35,13 @@ import org.apache.wicket.util.tester.WicketTester;
 ///     .choose(locate(DropDownChoice.class).withId("country"), "Switzerland")
 ///     .check(locate(CheckBox.class).withId("giftWrap"))
 ///     .submit(locate(AjaxButton.class).withId("save"));
+/// ```
+///
+/// Each method also takes a `wicket:id` instead of a locator, for the component of the kind the
+/// method acts on, such as a `CheckBox` for `check`:
+///
+/// ```java
+/// kit.form("order").set("customer", "ACME").choose("country", "Switzerland").check("giftWrap").submit("save");
 /// ```
 ///
 /// A form helper lives for one request. Until the tester handles another one, `form` returns the
@@ -79,6 +88,21 @@ public final class FormHelper {
         return this;
     }
 
+    /// Sets the input of the field with a `wicket:id`, as [#set(Locator, String)] does with
+    /// `locate(FormComponent.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.set("customer", "ACME");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the field, inside this form
+    /// @param value the input, as a user would type it
+    /// @return this helper
+    /// @throws AssertionError if no field or several have the id, or as [#set(Locator, String)]
+    public FormHelper set(String field, String value) {
+        return set(locate(FormComponent.class).withId(notNull(field, "field")), value);
+    }
+
     /// Selects the choice at an index, as `FormTester.select` does.
     ///
     /// ```java
@@ -102,6 +126,21 @@ public final class FormHelper {
         requireNoUpdatingBehavior(field, located);
         delegate(field, located, () -> formTester.select(formRelativePath(located), index));
         return this;
+    }
+
+    /// Selects the choice at an index of the field with a `wicket:id`, as
+    /// [#select(Locator, int)] does with `locate(FormComponent.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.select("country", 2);
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the choice field, inside this form
+    /// @param index the index of the choice, from zero
+    /// @return this helper
+    /// @throws AssertionError if no field or several have the id, or as [#select(Locator, int)]
+    public FormHelper select(String field, int index) {
+        return select(locate(FormComponent.class).withId(notNull(field, "field")), index);
     }
 
     /// Selects a choice, as `FormTester.select` does with the index of the first of the field's
@@ -131,6 +170,22 @@ public final class FormHelper {
         return this;
     }
 
+    /// Selects a choice of the field with a `wicket:id`, as [#choose(Locator, Object)] does with
+    /// `locate(AbstractChoice.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.choose("country", "Switzerland");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the choice field, inside this form
+    /// @param choice the choice, compared with `equals`
+    /// @return this helper
+    /// @throws AssertionError if no choice field or several have the id, or as
+    ///     [#choose(Locator, Object)]
+    public FormHelper choose(String field, Object choice) {
+        return choose(locate(AbstractChoice.class).withId(notNull(field, "field")), choice);
+    }
+
     /// Replaces the selection of a multiple-choice field with exactly the given choices, as
     /// `FormTester.selectMultiple` does with their indexes. Without choices, it clears the
     /// selection.
@@ -158,6 +213,22 @@ public final class FormHelper {
         return this;
     }
 
+    /// Replaces the selection of the multiple-choice field with a `wicket:id`, as
+    /// [#chooseAll(Locator, Object...)] does with `locate(ListMultipleChoice.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.chooseAll("extras", "insurance", "tracking");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the multiple-choice field, inside this form
+    /// @param choices the choices to select, compared with `equals`
+    /// @return this helper
+    /// @throws AssertionError if no multiple-choice field or several have the id, or as
+    ///     [#chooseAll(Locator, Object...)]
+    public FormHelper chooseAll(String field, Object... choices) {
+        return chooseAll(locate(ListMultipleChoice.class).withId(notNull(field, "field")), choices);
+    }
+
     /// Checks a check box, as `FormTester.setValue` does with `true`.
     ///
     /// ```java
@@ -171,6 +242,20 @@ public final class FormHelper {
         return setChecked(field, true);
     }
 
+    /// Checks the check box with a `wicket:id`, as [#check(Locator)] does with
+    /// `locate(CheckBox.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.check("giftWrap");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the check box, inside this form
+    /// @return this helper
+    /// @throws AssertionError if no check box or several have the id, or as [#check(Locator)]
+    public FormHelper check(String field) {
+        return check(locate(CheckBox.class).withId(notNull(field, "field")));
+    }
+
     /// Unchecks a check box, as `FormTester.setValue` does with `false`.
     ///
     /// ```java
@@ -182,6 +267,20 @@ public final class FormHelper {
     /// @throws AssertionError also if the check box is not enabled in hierarchy
     public FormHelper uncheck(Locator<? extends CheckBox> field) {
         return setChecked(field, false);
+    }
+
+    /// Unchecks the check box with a `wicket:id`, as [#uncheck(Locator)] does with
+    /// `locate(CheckBox.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.uncheck("giftWrap");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the check box, inside this form
+    /// @return this helper
+    /// @throws AssertionError if no check box or several have the id, or as [#uncheck(Locator)]
+    public FormHelper uncheck(String field) {
+        return uncheck(locate(CheckBox.class).withId(notNull(field, "field")));
     }
 
     private FormHelper setChecked(Locator<? extends CheckBox> field, boolean checked) {
@@ -214,6 +313,21 @@ public final class FormHelper {
         delegate(component, located, () -> tester.executeAjaxEvent(located, event));
     }
 
+    /// Fires an Ajax event on the component with a `wicket:id` inside the form, as
+    /// [#ajax(Locator, String)] does with `locate(Component.class).withId(component)`.
+    ///
+    /// ```java
+    /// kit.form("order").select("country", 1).ajax("country", "change");
+    /// ```
+    ///
+    /// @param component the `wicket:id` of the component, inside this form
+    /// @param event the event, such as `change` or `blur`
+    /// @throws AssertionError if no component or several have the id, or as
+    ///     [#ajax(Locator, String)]
+    public void ajax(String component, String event) {
+        ajax(locate(Component.class).withId(notNull(component, "component")), event);
+    }
+
     /// Submits the form with the values set so far, as `FormTester.submit()` does.
     ///
     /// ```java
@@ -240,6 +354,21 @@ public final class FormHelper {
         requireCurrent();
         var located = locateUsable(button);
         delegate(button, located, () -> formTester.submit(located));
+    }
+
+    /// Submits the form through the button with a `wicket:id`, as [#submit(Locator)] does with a
+    /// locator for the component with that id that submits a form (an `IFormSubmittingComponent`,
+    /// such as a `Button`, an `AjaxButton` or a `SubmitLink`).
+    ///
+    /// ```java
+    /// form.set("customer", "ACME").submit("save");
+    /// ```
+    ///
+    /// @param button the `wicket:id` of the button, inside this form
+    /// @throws AssertionError if no button or several have the id, or as [#submit(Locator)]
+    public void submit(String button) {
+        submit(locate(Component.class).withId(notNull(button, "button"))
+            .matching(component -> component instanceof IFormSubmittingComponent, "submits a form"));
     }
 
     /// Returns the `FormTester` behind this helper, with the values set so far, for what the

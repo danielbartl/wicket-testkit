@@ -301,6 +301,9 @@
 ///   WicketTester
 /// - finding components by markup, CSS classes or rendered text: use `matching`
 /// - waiting or retrying; a Wicket component tree doesn't change on its own
+/// - a `wicket:id` instead of a locator for `inside`: write
+///   `inside(locate(<type>.class).withId(<id>))`, which also says what kind of component the
+///   ancestor is; the hints of R7.11 write it that way
 /// - locators aware of particular component libraries, such as Wicket Oat fields (wicket-oat)
 /// - rows of other repeaters, such as the children of a `RepeatingView` or a `Loop`: one
 ///   without a model of its own takes one from a `CompoundPropertyModel` above it as soon as its
