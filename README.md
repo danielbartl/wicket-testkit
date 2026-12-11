@@ -25,20 +25,20 @@ kit.click(locate(AjaxLink.class).withId("ship").inRowOf(order));
 
 ## Installation
 
-Add it in test scope. It works with Wicket 10 on Java 17 or newer and with Wicket 11 on Java 21 or
-newer, and uses the `wicket-core` and `wicket-tester` your project already has, so your Wicket
-version wins.
+Add it in test scope. It works with Wicket 11 on Java 21 or newer, and uses the `wicket-core` and
+`wicket-tester` your project already has, so your Wicket version wins. For Wicket 10 on Java 17,
+use 0.2.0.
 
 ```xml
 <dependency>
     <groupId>dev.jbaby</groupId>
     <artifactId>wicket-testkit</artifactId>
-    <version>0.2.0</version>
+    <version>0.3.0</version>
     <scope>test</scope>
 </dependency>
 ```
 
-Gradle: `testImplementation("dev.jbaby:wicket-testkit:0.2.0")`
+Gradle: `testImplementation("dev.jbaby:wicket-testkit:0.3.0")`
 
 ## Locating components
 
@@ -115,10 +115,21 @@ kit.assertInvisible(locate(Label.class).withId("secret"));                      
 kit.assertEnabled(locate(Button.class).withId("save"));                           // assertEnabled
 kit.assertDisabled(locate(Link.class).withId("archive"));                         // assertDisabled
 kit.assertModelObject(locate(TextField.class).withId("customer"), "ACME");        // assertModelValue
-kit.assertFeedback(locate(FeedbackPanel.class).visible(), "Shipped order 42");    // assertFeedback
-kit.assertFeedbackOn(locate(TextField.class).withId("customer"), "'Customer' is required.");  // assertFeedbackMessages
+kit.assertFeedback(locate(FeedbackPanel.class).visible(), INFO, "Shipped order 42");  // assertFeedback
+kit.assertFeedbackOn(locate(TextField.class).withId("customer"), ERROR, "'Customer' is required.");  // assertFeedbackMessages
+kit.assertNoFeedback(locate(FeedbackPanel.class).visible());
 kit.assertCount(locate(Link.class).withId("ship").visible(), 0);
 ```
+
+The feedback assertions take the level the messages must have: `FeedbackMessage.INFO`,
+`ERROR` or any other, statically imported here, and compared exactly. "Order saved." shown as an
+error is a different message to the user, so it fails:
+
+```
+a visible FeedbackPanel (at feedback): expected only INFO messages, but found ERROR "Order saved."
+```
+
+`assertNoFeedback` and `assertNoFeedbackOn` assert that there are none, at any level.
 
 For any `WicketTester` method without a counterpart here, `pathOf` gives you the path, and for any
 other check, `one` gives you the component:
@@ -131,21 +142,39 @@ assertThat(kit.one(locate(TextField.class).withId("customer")).isRequired()).isT
 ### Forms
 
 `form` wraps a `FormTester` for the located form. Fields and buttons are located inside that
-form only.
+form only. Each method says what kind of component it acts on, so a `wicket:id` is enough:
 
 ```java
-kit.form(locate(Form.class).withId("order"))
-    .set(locate(TextField.class).withId("customer"), "Globex")
-    .choose(locate(DropDownChoice.class).withId("country"), "Germany")
-    .chooseAll(locate(CheckBoxMultipleChoice.class).withId("extras"), "insurance", "tracking")
-    .check(locate(CheckBox.class).withId("giftWrap"))
-    .submit(locate(AjaxButton.class).withId("save"));
+kit.form("order")
+    .set("customer", "Globex")
+    .choose("country", "Germany")
+    .chooseMultiple("extras", "insurance", "tracking")
+    .check("giftWrap")
+    .submit("save");
+```
+
+Every method takes a locator as well, for a field you find by its label or a button in one row:
+
+```java
+kit.form("order").set(locate(TextField.class).withLabel("Customer"), "Globex");
 ```
 
 `choose` selects the choice that equals the one you give, so the test keeps working when the
-choices are reordered; if the field has no such choice, the failure lists the ones it has.
-`select(field, index)` selects by position. `chooseAll` replaces a multiple choice's selection,
-and `check` and `uncheck` set check boxes.
+choices are reordered; if the field has no such choice, the failure lists the ones it has. It
+works on a `DropDownChoice`, a `RadioChoice` and any other choice field, and on a `RadioGroup`,
+whose choices are its radios' model objects. `chooseMultiple` replaces the selection of a
+`ListMultipleChoice`, a `CheckBoxMultipleChoice` or a `CheckGroup`, and `check` and `uncheck`
+set check boxes.
+
+Entities that a `LoadableDetachableModel` loads again for every request often equal only
+themselves. Choose them with a check instead:
+
+```java
+kit.form("order").choose("country", Country.class, c -> c.code().equals("DE"), "has code DE");
+```
+
+If you pass your own entity anyway, the failure says that one of the choices shows the same but
+isn't equal, so `Country` may not implement `equals`, and suggests choosing by a predicate.
 
 `submit()` submits without a button. `submit(button)` submits through the button, using Ajax if it
 is an `AjaxButton` or `AjaxSubmitLink`, as `FormTester` does.
@@ -155,9 +184,7 @@ the form helper's `ajax`. It sends the values set so far, so the behavior sees t
 (`kit.ajax` sends no form input, and would leave the field's model empty.)
 
 ```java
-kit.form(locate(Form.class).withId("order"))
-    .choose(locate(DropDownChoice.class).withId("country"), "Germany")
-    .ajax(locate(DropDownChoice.class).withId("country"), "change");
+kit.form("order").choose("country", "Germany").ajax("country", "change");
 ```
 
 A form helper lives for one request. Until the tester handles another one, `kit.form(...)` returns
@@ -219,13 +246,25 @@ Components of type Label:
   - orders:1:customerName (is not in the row of Order[id=99]; has id "customerName")
 ```
 
-A locator that matches several components lists them:
+A locator that matches several components lists them, followed by the refinements that would
+pick one, checked against the page:
 
 ```
 Expected exactly one match for an AjaxLink with id "ship" in OrdersPage, but found 3:
   - orders:0:ship
   - orders:1:ship
   - orders:2:ship
+To pick one, add:
+  - .inRowOf(<element>) for the row you mean; each match is in a row of ListView "orders"
+```
+
+```
+Expected exactly one match for a FeedbackPanel in OrdersPage, but found 2:
+  - feedback
+  - vault:vaultFeedback
+To pick one, add:
+  - .visible() for feedback, the only visible one
+  - .inside(locate(WebMarkupContainer.class)) for vault:vaultFeedback
 ```
 
 When a `WicketTester` check fails, the locator and the component's path go in front of its
@@ -273,12 +312,15 @@ class OrdersPageObject {
 
 ```java
 @Test
-void shipsAnOrder() {
+void givenAnOpenOrder_whenShippingIt_thenItsStatusIsShipped() {
+    // given
     tester.startPage(OrdersPage.class);
     var ordersPage = new OrdersPageObject(WicketTestkit.of(tester));
 
+    // when
     ordersPage.rowOf(order).ship();
 
+    // then
     ordersPage.rowOf(order).assertStatus("shipped");
 }
 ```
@@ -303,9 +345,12 @@ Name the locators in a page object with `named`, and failures speak the domain's
   `PageableListView`), `RefreshingView` and `DataView`, whose `Item` extends `ListItem`.
   `Loop` items and plain `RepeatingView` children are not rows; use `inside` or `matching`
   for them.
-- **Fields that submit on change.** `select` and `choose` fail on a field with a
+- **Fields that submit on change.** `choose` fails on a field with a
   `FormComponentUpdatingBehavior`, because `FormTester` would send a request for it at once and
   lose the values set so far. Select it through `formTester()` if you mean it.
+- **Radios belong to their group's tree.** `choose` finds the radios below a `RadioGroup`. A
+  `Radio` given its group in its constructor but placed elsewhere can't be chosen, as with
+  `FormTester`.
 - **Labels.** `withLabel` sees a label set by `setLabel` or by a `<wicket:label>` in the markup.
   A plain `<label wicket:for>` sets none.
 - **Example tables name columns by `wicket:id`.** So `assertRows` can't compare a `DataTable`,
@@ -315,7 +360,17 @@ Name the locators in a page object with `named`, and failures speak the domain's
 - **`WicketTester`, not `BaseWicketTester`.** The assertions exist only on `WicketTester`.
 - **Plain articles.** Descriptions put `an` before any vowel letter, so a `UserPanel` comes out as
   `an UserPanel`.
-- **Wicket 10 and 11.** Wicket 9 and older are not supported.
+- **Wicket 11.** For Wicket 10, use 0.2.0. Wicket 9 and older are not supported.
+
+## Upgrading from 0.2.0
+
+- **Wicket 11 and Java 21.** Projects on Wicket 10 stay on 0.2.0.
+- **Feedback assertions take a level:** `assertFeedback(panel, INFO, "Saved.")` and
+  `assertFeedbackOn(field, ERROR, "…")`. To assert that there is none, use `assertNoFeedback` and
+  `assertNoFeedbackOn`.
+- **`chooseAll` is now `chooseMultiple`.**
+- **`select(field, index)` is gone.** Use `choose(field, choice)`, which now also sets a
+  `RadioGroup`, or `formTester().select(…)` if you really mean an index.
 
 ## Building
 
@@ -335,9 +390,9 @@ fails the build on any gap.
 wicket-testkit builds on the idea of
 [otto-de/enhanced-wickettester](https://github.com/otto-de/enhanced-wickettester) (Apache 2.0),
 which selected Wicket components by matchers instead of paths, back in Wicket 7. wicket-testkit is a
-from-scratch rewrite for Wicket 10 and shares no code with it. It wraps `WicketTester` instead of
-subclassing it, needs no TestNG, Hamcrest or commons-lang, and adds the row shortcut and the
-failure messages. Wicket's own `WicketTester` finds components by path, by markup tag, and by
+from-scratch rewrite, begun on Wicket 10 and now on Wicket 11, and shares no code with it. It
+wraps `WicketTester` instead of subclassing it, needs no TestNG, Hamcrest or commons-lang, and
+adds the row shortcut and the failure messages. Wicket's own `WicketTester` finds components by path, by markup tag, and by
 `wicket:id`, the last only after `startComponentInPage`.
 
 The word "locator" is borrowed from [Playwright](https://playwright.dev/).

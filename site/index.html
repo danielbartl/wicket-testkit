@@ -6,7 +6,7 @@
 <title>wicket-testkit</title>
 <meta name="description" content="Readable, refactoring-proof Apache Wicket tests: locate components by type, wicket:id, model object and row instead of string paths, then act and assert through your own WicketTester.">
 <meta property="og:title" content="wicket-testkit">
-<meta property="og:description" content="Find Wicket components by what they are, not where they sit. Test helpers for WicketTester on Wicket 10 and 11.">
+<meta property="og:description" content="Find Wicket components by what they are, not where they sit. Test helpers for WicketTester on Wicket 11.">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314181F'/%3E%3Cpath d='M8 13V8h5M19 8h5v5M24 19v5h-5M13 24H8v-5' fill='none' stroke='%233DDC97' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='16' r='2.6' fill='%23E8ECF1'/%3E%3C/svg%3E">
 <script>try { var t = localStorage.getItem("wicket-testkit-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
@@ -216,7 +216,7 @@ section { padding-block: clamp(3rem, 7vw, 5.5rem); border-top: 1px solid var(--r
   <div class="hero">
     <div class="wrap">
       <div>
-        <p class="eyebrow">Test kit for Apache Wicket 10 and 11</p>
+        <p class="eyebrow">Test kit for Apache Wicket 11</p>
         <h1>Find components by <span class="target">what they are</span><span class="quiet">not where they sit.</span></h1>
         <p class="lede">WicketTester finds components by paths like <code>orders:1:customer</code>. Wrap a container
           around them or sort a list, and the test breaks, or checks the wrong row. <strong>wicket-testkit locates
@@ -227,8 +227,8 @@ section { padding-block: clamp(3rem, 7vw, 5.5rem); border-top: 1px solid var(--r
           <a class="btn ghost" href="https://github.com/danielbartl/wicket-testkit">View on GitHub</a>
         </div>
         <ul class="facts">
-          <li>Wicket 10 and 11</li>
-          <li>Java 17+</li>
+          <li>Wicket 11</li>
+          <li>Java 21+</li>
           <li>test scope</li>
           <li>no extra dependencies</li>
           <li>Apache 2.0</li>
@@ -338,7 +338,8 @@ kit.assertOnAjaxResponse(status);</code></pre></div>
             and what differs. A component of another type, or a hidden one, comes first.</li>
           <li><strong>Nothing close?</strong> Then you see the components of the right type, closest first, with
             everything that differs.</li>
-          <li><strong>Several matches.</strong> Every path, so you know which refinement to add.</li>
+          <li><strong>Several matches.</strong> Every path, and the refinement that picks one, checked against the
+            page and ready to paste.</li>
           <li><strong>In your words.</strong> Name a locator, <code>named("the Ship button of order 42")</code>, and its
             failures start with that name.</li>
           <li><strong>Context for WicketTester&#8217;s failures.</strong> The locator and the component&#8217;s path go in
@@ -357,8 +358,10 @@ Near misses (all criteria but one):
           <div class="message"><pre>Expected exactly one match for an AjaxLink with id "ship" in OrdersPage, but found 3:
   - orders:0:ship
   - orders:1:ship
-  - orders:2:ship</pre></div>
-          <figcaption>Every row has a ship link. Add <code>inRowOf(order)</code>.</figcaption>
+  - orders:2:ship
+To pick one, add:
+  - <span class="ok">.inRowOf(&lt;element&gt;)</span> for the row you mean; each match is in a row of ListView "orders"</pre></div>
+          <figcaption>Every row has a ship link, and the message says how to pick one.</figcaption>
         </figure>
         <figure>
           <div class="message"><pre>a Label with id "customer" in the row of Order[id=42, customer=Globex] (at orders:1:customer): expected: &lt;ACME&gt; but was: &lt;Globex&gt;</pre></div>
@@ -379,9 +382,11 @@ Near misses (all criteria but one):
           <li><strong>Ajax included.</strong> Submitting through an <code>AjaxButton</code> uses Ajax, and the form
             helper&#8217;s <code>ajax</code> sends the values set so far, so an updating behavior sees the new
             input.</li>
-          <li><strong>By value, not position.</strong> <code>choose</code> selects the choice that equals yours, so
-            reordered choices don&#8217;t break the test; <code>chooseAll</code>, <code>check</code> and
-            <code>uncheck</code> cover multiple choices and check boxes.</li>
+          <li><strong>By <code>wicket:id</code>.</strong> Each method says what kind of component it acts on, so inside
+            a form an id is enough. A locator still works where it says more.</li>
+          <li><strong>By value, not position.</strong> <code>choose</code> selects the choice that equals yours, from a
+            drop-down or a radio group, so reordered choices don&#8217;t break the test. Entities are chosen by a
+            predicate; <code>chooseMultiple</code>, <code>check</code> and <code>uncheck</code> cover the rest.</li>
           <li><strong>No silent losses.</strong> A disabled or hidden field fails instead of dropping your value.</li>
           <li><strong>Step by step.</strong> Within one request, <code>kit.form(…)</code> returns the same helper, so a
             page object can fill a form across several methods.</li>
@@ -389,18 +394,22 @@ Near misses (all criteria but one):
       </div>
       <div class="code">
         <div class="bar"><span class="name">CheckoutTest.java</span><button class="copy" type="button">Copy</button></div>
-        <pre><code data-lang="java">kit.form(locate(Form.class).withId("order"))
+        <pre><code data-lang="java">kit.form("order")
     .set(locate(TextField.class).withLabel("Customer"), "Globex")
-    .choose(locate(DropDownChoice.class).withId("country"), "Germany")
-    .check(locate(CheckBox.class).withId("giftWrap"))
-    .submit(locate(AjaxButton.class).withId("save"));
+    .choose("country", "Germany")
+    .choose("speed", "express")          // a RadioGroup
+    .check("giftWrap")
+    .submit("save");
 
-kit.assertFeedback(locate(FeedbackPanel.class).visible(), "Order saved.");
+kit.assertFeedback(locate(FeedbackPanel.class).visible(), INFO, "Order saved.");
+
+// entities that equal only themselves
+kit.form("member")
+    .choose("country", Country.class, c -&gt; c.code().equals("DE"), "has code DE")
+    .submit();
 
 // an AjaxFormComponentUpdatingBehavior, with the new value
-kit.form(locate(Form.class).withId("order"))
-    .choose(locate(DropDownChoice.class).withId("country"), "Switzerland")
-    .ajax(locate(DropDownChoice.class).withId("country"), "change");</code></pre>
+kit.form("order").choose("country", "Switzerland").ajax("country", "change");</code></pre>
       </div>
     </div>
   </section>
@@ -498,8 +507,8 @@ but was:
         <p class="eyebrow">Install</p>
         <h2 id="install-title">One test dependency.</h2>
         <p>wicket-testkit uses the <code>wicket-core</code> and <code>wicket-tester</code> your project already has,
-          so your Wicket version wins. Wicket 10 on Java 17 or newer, or Wicket 11 on Java 21 or newer.</p>
-        <p class="status-note">Latest release: 0.2.0, on
+          so your Wicket version wins. Wicket 11 on Java 21 or newer; for Wicket 10, use 0.2.0.</p>
+        <p class="status-note">Latest release: 0.3.0, on
           <a href="https://central.sonatype.com/artifact/dev.jbaby/wicket-testkit">Maven Central</a>.</p>
       </div>
       <div>
@@ -514,7 +523,7 @@ but was:
               <pre><code data-lang="xml">&lt;dependency&gt;
     &lt;groupId&gt;dev.jbaby&lt;/groupId&gt;
     &lt;artifactId&gt;wicket-testkit&lt;/artifactId&gt;
-    &lt;version&gt;0.2.0&lt;/version&gt;
+    &lt;version&gt;0.3.0&lt;/version&gt;
     &lt;scope&gt;test&lt;/scope&gt;
 &lt;/dependency&gt;</code></pre>
             </div>
@@ -522,7 +531,7 @@ but was:
           <div id="panel-gradle" role="tabpanel" aria-labelledby="tab-gradle" hidden>
             <div class="code">
               <div class="bar"><span class="name">build.gradle.kts</span><button class="copy" type="button">Copy</button></div>
-              <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.2.0")</code></pre>
+              <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.3.0")</code></pre>
             </div>
           </div>
         </div>
@@ -538,9 +547,11 @@ class OrdersPageTest {
     WicketTestkit kit = WicketTestkit.of(tester);
 
     @Test
-    void showsTheTitle() {
+    void givenOrders_whenOpeningThePage_thenTheTitleSaysOrders() {
+        // when
         tester.startPage(OrdersPage.class);
 
+        // then
         kit.assertLabel(locate(Label.class).withId("title"), "Orders");
     }
 }</code></pre>
@@ -568,7 +579,7 @@ class OrdersPageTest {
           own <code>visitChildren</code>.</li>
         <li><strong>A component under test.</strong> After <code>startComponentInPage</code>, everything inside the
           component can be located, but not the component itself.</li>
-        <li><strong>Wicket 10 and 11.</strong> Wicket 9 and older are not supported.</li>
+        <li><strong>Wicket 11.</strong> For Wicket 10, use 0.2.0. Wicket 9 and older are not supported.</li>
       </ul>
       <p class="demo-note">All the details, and the reasons, are in the <a href="guide.html#limits">user guide</a>.</p>
     </div>
@@ -579,7 +590,7 @@ class OrdersPageTest {
   <div class="wrap">
     <div>
       <h2>wicket-testkit</h2>
-      <p>Test helpers for Apache Wicket 10 and 11. Apache License 2.0.</p>
+      <p>Test helpers for Apache Wicket 11. Apache License 2.0.</p>
       <p><code>dev.jbaby:wicket-testkit</code></p>
     </div>
     <div>
@@ -593,7 +604,7 @@ class OrdersPageTest {
     <div>
       <h2>Credits</h2>
       <p>Builds on the idea of <a href="https://github.com/otto-de/enhanced-wickettester">otto-de/enhanced-wickettester</a>,
-        rewritten from scratch for Wicket 10. The word &#8220;locator&#8221; is borrowed from
+        rewritten from scratch, now for Wicket 11. The word &#8220;locator&#8221; is borrowed from
         <a href="https://playwright.dev/">Playwright</a>. Apache Wicket is a trademark of the Apache Software
         Foundation; this project is not part of it.</p>
     </div>

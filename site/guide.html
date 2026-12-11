@@ -6,7 +6,7 @@
 <title>wicket-testkit User Guide</title>
 <meta name="description" content="How to locate Wicket components with wicket-testkit, act and assert through WicketTester, fill in forms, read failure messages and build page objects.">
 <meta property="og:title" content="wicket-testkit User Guide">
-<meta property="og:description" content="Everything about testing Apache Wicket 10 and 11 pages with locators instead of string paths.">
+<meta property="og:description" content="Everything about testing Apache Wicket 11 pages with locators instead of string paths.">
 <meta property="og:type" content="article">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2314181F'/%3E%3Cpath d='M8 13V8h5M19 8h5v5M24 19v5h-5M13 24H8v-5' fill='none' stroke='%233DDC97' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='16' r='2.6' fill='%23E8ECF1'/%3E%3C/svg%3E">
 <script>try { var t = localStorage.getItem("wicket-testkit-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
@@ -104,6 +104,8 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
         <li><a href="#tables">Example tables</a></li>
         <li><a href="#forms">Forms</a>
           <ol>
+            <li><a href="#forms-ids">By wicket:id</a></li>
+            <li><a href="#forms-choices">Choices</a></li>
             <li><a href="#forms-submit">Submitting</a></li>
             <li><a href="#forms-ajax">Ajax on fields</a></li>
             <li><a href="#forms-requests">One helper per request</a></li>
@@ -123,7 +125,7 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
 
   <main class="doc">
     <header>
-      <p class="eyebrow">User guide · version 0.2.0</p>
+      <p class="eyebrow">User guide · version 0.3.0</p>
       <h1>Testing Wicket pages with locators</h1>
       <p>Everything about wicket-testkit: how to find components, act on them, fill in forms, read the failure
         messages and build page objects. It assumes you know Apache Wicket and its <code>WicketTester</code>.</p>
@@ -152,22 +154,23 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
     </ul>
 
     <h2 id="install">Installation<a class="anchor" href="#install" aria-label="Link to this section">#</a></h2>
-    <p>Add wicket-testkit in test scope. It works with Apache Wicket 10 on Java 17 or newer and with Wicket 11 on Java 21 or newer.</p>
+    <p>Add wicket-testkit in test scope. It works with Apache Wicket 11 on Java 21 or newer. For Wicket 10 on Java 17,
+      use version 0.2.0 and <a href="https://github.com/danielbartl/wicket-testkit/tree/v0.2.0">its README</a>.</p>
     <div class="code">
       <div class="bar"><span class="name">pom.xml</span><button class="copy" type="button">Copy</button></div>
       <pre><code data-lang="xml">&lt;dependency&gt;
     &lt;groupId&gt;dev.jbaby&lt;/groupId&gt;
     &lt;artifactId&gt;wicket-testkit&lt;/artifactId&gt;
-    &lt;version&gt;0.2.0&lt;/version&gt;
+    &lt;version&gt;0.3.0&lt;/version&gt;
     &lt;scope&gt;test&lt;/scope&gt;
 &lt;/dependency&gt;</code></pre>
     </div>
     <div class="code">
       <div class="bar"><span class="name">build.gradle.kts</span><button class="copy" type="button">Copy</button></div>
-      <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.2.0")</code></pre>
+      <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.3.0")</code></pre>
     </div>
     <p>It brings no dependencies of its own. It uses the <code>wicket-core</code> and <code>wicket-tester</code> your
-      project already has, so your Wicket version wins. Since Wicket 10, the tester classes live in their own artifact,
+      project already has, so your Wicket version wins. The tester classes live in their own artifact,
       <code>org.apache.wicket:wicket-tester</code>; make sure it is on your test classpath.</p>
 
     <h2 id="start">Getting started<a class="anchor" href="#start" aria-label="Link to this section">#</a></h2>
@@ -184,11 +187,14 @@ class OrdersPageTests {
     WicketTestkit kit = WicketTestkit.of(tester);
 
     @Test
-    void shipsAnOrder() {
+    void givenAnOpenOrder_whenShippingIt_thenItsStatusIsShipped() {
+        // given
         tester.startPage(OrdersPage.class);
 
+        // when
         kit.click(locate(AjaxLink.class).withId("ship").inRowOf(globex));
 
+        // then
         kit.assertLabel(locate(Label.class).withId("status").inRowOf(globex), "shipped");
         kit.assertOnAjaxResponse(locate(Label.class).withId("status").inRowOf(globex));
     }
@@ -292,8 +298,7 @@ locate(Label.class).matching(label -&gt; label.getDefaultModelObjectAsString().i
       in the markup.</p>
     <div class="code"><pre><code data-lang="html">&lt;label wicket:for="customer"&gt;&lt;wicket:label&gt;Customer&lt;/wicket:label&gt;&lt;/label&gt;
 &lt;input type="text" wicket:id="customer"&gt;</code></pre></div>
-    <div class="code"><pre><code data-lang="java">kit.form(locate(Form.class).withId("order"))
-    .set(locate(TextField.class).withLabel("Customer"), "Globex");</code></pre></div>
+    <div class="code"><pre><code data-lang="java">kit.form("order").set(locate(TextField.class).withLabel("Customer"), "Globex");</code></pre></div>
     <p>Whitespace at either end doesn&#8217;t count, and every run of whitespace, non-breaking spaces included, counts
       as one space, so a label spread over lines in the markup still matches. A label matches as it is written, and
       also as text: <code>Terms &amp;amp; &lt;b&gt;conditions&lt;/b&gt;</code> matches &#8220;Terms &amp;
@@ -354,8 +359,10 @@ kit.ajax(locate(WebMarkupContainer.class).withId("row").inRowOf(order), "dblclic
           <tr><td><code>assertEnabled(c)</code></td><td><code>assertEnabled</code></td><td>enabled in hierarchy</td></tr>
           <tr><td><code>assertDisabled(c)</code></td><td><code>assertDisabled</code></td><td>not enabled in hierarchy</td></tr>
           <tr><td><code>assertModelObject(c, value)</code></td><td><code>assertModelValue</code></td><td>the model object; <code>null</code> for none</td></tr>
-          <tr><td><code>assertFeedback(panel, "msg"…)</code></td><td><code>assertFeedback</code></td><td>a feedback panel shows these messages, in any order</td></tr>
-          <tr><td><code>assertFeedbackOn(c, "msg"…)</code></td><td><code>assertFeedbackMessages</code></td><td>a component, such as a field, has exactly these feedback messages, in any order; none for none</td></tr>
+          <tr><td><code>assertFeedback(panel, level, "msg"…)</code></td><td><code>assertFeedback</code></td><td>a feedback panel shows exactly these messages, in any order, all at that level</td></tr>
+          <tr><td><code>assertNoFeedback(panel)</code></td><td>(its own)</td><td>a feedback panel shows no messages, at any level</td></tr>
+          <tr><td><code>assertFeedbackOn(c, level, "msg"…)</code></td><td><code>assertFeedbackMessages</code></td><td>a component, such as a field, has exactly these feedback messages, in any order, all at that level</td></tr>
+          <tr><td><code>assertNoFeedbackOn(c)</code></td><td>(its own)</td><td>a component has no feedback messages, at any level</td></tr>
           <tr><td><code>assertOnAjaxResponse(c)</code></td><td><code>assertComponentOnAjaxResponse</code></td><td>the last Ajax response rendered it</td></tr>
           <tr><td><code>assertCount(locator, n)</code></td><td>(its own)</td><td>exactly <code>n</code> components match, zero included</td></tr>
         </tbody>
@@ -365,11 +372,20 @@ kit.ajax(locate(WebMarkupContainer.class).withId("row").inRowOf(order), "dblclic
       compiler catches a mix-up.</p>
     <div class="code"><pre><code data-lang="java">kit.assertLabel(locate(Label.class).withId("total"), "42.00");
 kit.assertInvisible(locate(Link.class).withId("ship").inRowOf(shippedOrder));
-kit.assertFeedback(locate(FeedbackPanel.class).visible(), "Customer is required.");
-kit.assertFeedbackOn(locate(TextField.class).withId("customer"), "'Customer' is required.");
+kit.assertFeedback(locate(FeedbackPanel.class).visible(), INFO, "Order saved.");
+kit.assertFeedbackOn(locate(TextField.class).withId("customer"), ERROR, "'Customer' is required.");
+kit.assertNoFeedbackOn(locate(TextField.class).withId("country"));
 kit.assertCount(locate(Label.class).withId("customer"), 3);</code></pre></div>
     <p><code>assertInvisible</code> needs the component to exist, hidden. To assert that nothing matches at all, use
       <code>assertCount(locator, 0)</code>.</p>
+    <p>The feedback assertions take the level every message must have: one of <code>FeedbackMessage</code>&#8217;s
+      <code>DEBUG</code>, <code>INFO</code>, <code>SUCCESS</code>, <code>WARNING</code>, <code>ERROR</code> and
+      <code>FATAL</code>, statically imported here. The level is compared exactly, because &#8220;Order saved.&#8221;
+      shown as an error is a different message to the user:</p>
+    <div class="message"><pre>a visible FeedbackPanel (at feedback): expected only INFO messages, but found ERROR "Order saved."</pre></div>
+    <p>To assert that there are no messages, use <code>assertNoFeedback</code> or <code>assertNoFeedbackOn</code>;
+      no messages are the same at every level, so <code>assertFeedback</code> without messages throws an
+      <code>IllegalArgumentException</code> that points you there.</p>
 
     <h3 id="escape">For anything the testkit doesn&#8217;t wrap<a class="anchor" href="#escape" aria-label="Link to this section">#</a></h3>
     <dl>
@@ -423,30 +439,27 @@ but was:
       <code>cell</code>, so a header can&#8217;t name them.</p></div>
 
     <h2 id="forms">Forms<a class="anchor" href="#forms" aria-label="Link to this section">#</a></h2>
-    <p><code>kit.form(locator)</code> returns a <code>FormHelper</code> for the located form. It wraps a
-      <code>FormTester</code>, starting from the form&#8217;s current values, and finds fields, buttons and any other
-      component <em>inside that form</em>, however deep they are nested. You never write a form-relative path.</p>
-    <div class="code"><pre><code data-lang="java">kit.form(locate(Form.class).withId("order"))
-    .set(locate(TextField.class).withId("customer"), "Globex")
-    .choose(locate(DropDownChoice.class).withId("country"), "Germany")
-    .chooseAll(locate(CheckBoxMultipleChoice.class).withId("extras"), "insurance", "tracking")
-    .check(locate(CheckBox.class).withId("giftWrap"))
-    .submit();</code></pre></div>
+    <p><code>kit.form("order")</code> returns a <code>FormHelper</code> for the form with that
+      <code>wicket:id</code>. It wraps a <code>FormTester</code>, starting from the form&#8217;s current values, and
+      finds fields, buttons and any other component <em>inside that form</em>, however deep they are nested. You never
+      write a form-relative path.</p>
+    <div class="code"><pre><code data-lang="java">kit.form("order")
+    .set("customer", "Globex")
+    .choose("country", "Germany")
+    .chooseMultiple("extras", "insurance", "tracking")
+    .check("giftWrap")
+    .submit("save");</code></pre></div>
     <dl>
       <dt><code>set(field, "input")</code></dt>
       <dd>Sets a field&#8217;s input as a user would type it, as <code>FormTester.setValue</code> does.</dd>
       <dt><code>choose(field, choice)</code></dt>
-      <dd>Selects the first of the field&#8217;s choices that <code>equals</code> the given one, as
-        <code>FormTester.select</code> does with its index. Reordered choices don&#8217;t break the test. A choice the
-        field doesn&#8217;t have fails, listing the ones it has, and says so when the classes differ, as for
-        <code>12L</code> among <code>Integer</code>s.</dd>
-      <dt><code>chooseAll(field, choices…)</code></dt>
-      <dd>Replaces the selection of a multiple choice, such as a <code>CheckBoxMultipleChoice</code>, with exactly
-        these choices; none clears it.</dd>
+      <dd>Selects the choice that <code>equals</code> the given one, of a <code>DropDownChoice</code>, a
+        <code>RadioChoice</code> or a <code>RadioGroup</code>; see <a href="#forms-choices">Choices</a>.</dd>
+      <dt><code>chooseMultiple(field, choices…)</code></dt>
+      <dd>Replaces the selection of a <code>ListMultipleChoice</code>, a <code>CheckBoxMultipleChoice</code> or a
+        <code>CheckGroup</code> with exactly these choices; none clears it.</dd>
       <dt><code>check(checkBox)</code> / <code>uncheck(checkBox)</code></dt>
       <dd>Checks or unchecks a check box.</dd>
-      <dt><code>select(field, index)</code></dt>
-      <dd>Selects the choice at an index, from zero, as <code>FormTester.select</code> does.</dd>
       <dt><code>ajax(component, event)</code></dt>
       <dd>Fires an Ajax event inside the form, sending the values set so far.</dd>
       <dt><code>submit()</code> / <code>submit(button)</code></dt>
@@ -455,13 +468,69 @@ but was:
       <dd>The <code>FormTester</code> behind it, for files and anything else the helper doesn&#8217;t offer.</dd>
     </dl>
 
+    <h3 id="forms-ids">By wicket:id<a class="anchor" href="#forms-ids" aria-label="Link to this section">#</a></h3>
+    <p>Inside a form, each method already says what kind of component it acts on, and a form&#8217;s few ids rarely
+      repeat. So <code>form</code> and every form helper method take a <code>wicket:id</code>, which stands for a
+      locator:</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>The <code>wicket:id</code> finds</th></tr></thead>
+        <tbody>
+          <tr><td><code>kit.form</code></td><td><code>locate(Form.class).withId(id)</code></td></tr>
+          <tr><td><code>set</code>, <code>choose</code>, <code>chooseMultiple</code></td><td><code>locate(FormComponent.class).withId(id)</code></td></tr>
+          <tr><td><code>check</code>, <code>uncheck</code></td><td><code>locate(CheckBox.class).withId(id)</code></td></tr>
+          <tr><td><code>submit</code></td><td>a component with that id that submits a form, such as a <code>Button</code> or a <code>SubmitLink</code></td></tr>
+          <tr><td><code>ajax</code></td><td><code>locate(Component.class).withId(id)</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Failures read as they do for the locator, but name the class that was found, so a failure on
+      <code>choose("country", &#8230;)</code> starts with <code>a DropDownChoice with id "country" (at
+      order:details:country):</code>. An id of the wrong kind of component lists the near misses:</p>
+    <div class="message"><pre>Expected exactly one match for a CheckBox with id "customer" in Form "order", but found none.
+Near misses (all criteria but one):
+  - customer (is a TextField)
+  - giftWrap (has id "giftWrap")</pre></div>
+    <p>Every method also takes a locator, for whatever an id doesn&#8217;t pin down: a field found by its label, a
+      form inside one panel, a button in one row. The kit&#8217;s own actions and assertions, outside forms, take
+      locators only.</p>
+    <div class="code"><pre><code data-lang="java">kit.form(locate(Form.class).inside(locate(AddressPanel.class)))
+    .set(locate(TextField.class).withLabel("Street"), "Main Street 1")
+    .submit();</code></pre></div>
+
+    <h3 id="forms-choices">Choices<a class="anchor" href="#forms-choices" aria-label="Link to this section">#</a></h3>
+    <p><code>choose</code> selects the first of the field&#8217;s choices that <code>equals</code> the given one, as
+      <code>FormTester.select</code> does with its index, so reordered choices don&#8217;t break the test. A choice
+      the field doesn&#8217;t have fails and lists the ones it has, at most ten. When the classes differ, as for
+      <code>12L</code> among <code>Integer</code>s, the message names them.</p>
+    <div class="message"><pre>a DropDownChoice with id "country" (at order:details:country): the component has no choice "France"; its choices are "Austria", "Germany", "Switzerland"</pre></div>
+    <p><strong>Entities.</strong> Objects that a <code>LoadableDetachableModel</code> loads again for every request
+      often equal only themselves, so a test&#8217;s own copy matches none of the choices. Choose them by a predicate
+      instead. The description completes &#8220;a Country that &#8230;&#8221;:</p>
+    <div class="code"><pre><code data-lang="java">kit.form("order")
+    .choose("country", Country.class, c -&gt; c.code().equals("DE"), "has code DE")
+    .chooseMultiple("roles", Role.class, r -&gt; r.isAdmin(), "is an admin role");</code></pre></div>
+    <p><code>choose</code> needs the predicate to accept exactly one choice; none or several fail and list them.
+      <code>chooseMultiple</code> selects every choice it accepts, and fails if it accepts none. If you pass an entity
+      that doesn&#8217;t implement <code>equals</code> anyway, the message says so:</p>
+    <div class="message"><pre>a DropDownChoice with id "country" (at member:country): the component has no choice Country[DE]; its choices are Country[AT], Country[DE], Country[DK]; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead</pre></div>
+    <p><strong>Radio and check groups.</strong> A <code>RadioGroup</code>&#8217;s choices are the model objects of
+      its <code>Radio</code>s, and a <code>CheckGroup</code>&#8217;s those of its <code>Check</code>s, wherever they
+      sit below the group, a <code>ListView</code> included:</p>
+    <div class="code"><pre><code data-lang="java">kit.form("order")
+    .choose("speed", "express")
+    .chooseMultiple("extras", "tracking", "insurance")
+    .submit();</code></pre></div>
+    <p>That is safer than an index. <code>FormTester.select</code> counts every radio below the group in tree order,
+      hidden ones and those of a nested group included, so the third radio you see on the page may not be index 2. A
+      radio or check that is hidden or disabled fails, because no user could pick it:</p>
+    <div class="message"><pre>a RadioGroup with id "speed" (at order:speed): the choice "night" (at order:speed:night) is not enabled in hierarchy</pre></div>
+
     <h3 id="forms-submit">Submitting<a class="anchor" href="#forms-submit" aria-label="Link to this section">#</a></h3>
     <p><code>submit(button)</code> submits through the button, as <code>FormTester.submit(Component)</code> does. For an
       <code>AjaxButton</code> or <code>AjaxSubmitLink</code> that means an Ajax submit with the values set so far, so
       there is no separate method for it.</p>
-    <div class="code"><pre><code data-lang="java">kit.form(locate(Form.class).withId("order"))
-    .set(locate(TextField.class).withId("customer"), "Globex")
-    .submit(locate(AjaxButton.class).withId("save"));
+    <div class="code"><pre><code data-lang="java">kit.form("order").set("customer", "Globex").submit("save");
 
 kit.assertOnAjaxResponse(locate(FeedbackPanel.class).visible());</code></pre></div>
     <p><code>AjaxFallbackButton</code> extends <code>Button</code>, not <code>AjaxButton</code>, so FormTester submits
@@ -469,10 +538,8 @@ kit.assertOnAjaxResponse(locate(FeedbackPanel.class).visible());</code></pre></d
 
     <h3 id="forms-ajax">Ajax on fields<a class="anchor" href="#forms-ajax" aria-label="Link to this section">#</a></h3>
     <p>An <code>AjaxFormComponentUpdatingBehavior</code> reads the field&#8217;s new input from the request. Set or
-      select the value, then fire the event through the form helper:</p>
-    <div class="code"><pre><code data-lang="java">kit.form(locate(Form.class).withId("order"))
-    .choose(locate(DropDownChoice.class).withId("country"), "Germany")
-    .ajax(locate(DropDownChoice.class).withId("country"), "change");
+      choose the value, then fire the event through the form helper:</p>
+    <div class="code"><pre><code data-lang="java">kit.form("order").choose("country", "Germany").ajax("country", "change");
 
 kit.assertLabel(locate(Label.class).withId("shipping"), "Shipping to Germany");</code></pre></div>
 
@@ -488,27 +555,29 @@ kit.assertLabel(locate(Label.class).withId("shipping"), "Shipping to Germany");<
         <code>kit.form(…)</code> again; the new helper starts from the form&#8217;s values as they are now.</li>
     </ul>
     <div class="code"><pre><code data-lang="java">void enterCustomer(String name) {
-    kit.form(order).set(locate(TextField.class).withId("customer"), name);
+    kit.form("order").set("customer", name);
 }
 
 void save() {
-    kit.form(order).submit(locate(Button.class).withId("save"));  // same helper, sends the name
+    kit.form("order").submit("save");  // same helper, sends the name
 }</code></pre></div>
 
     <h3 id="forms-guards">What fails, and why<a class="anchor" href="#forms-guards" aria-label="Link to this section">#</a></h3>
     <p>Where Wicket or FormTester would drop a value without a word, the form helper fails instead:</p>
     <ul>
-      <li><strong>A disabled field.</strong> Wicket ignores its input, so <code>set</code>, <code>select</code>,
-        <code>choose</code>, <code>chooseAll</code>, <code>check</code> and <code>uncheck</code> fail with
+      <li><strong>A disabled field.</strong> Wicket ignores its input, so <code>set</code>, <code>choose</code>,
+        <code>chooseMultiple</code>, <code>check</code> and <code>uncheck</code> fail with
         <code>the component is not enabled in hierarchy</code>. So does <code>submit</code> through a disabled button,
         which nobody could click.</li>
       <li><strong>A hidden field or button.</strong> It fails with <code>the component is not visible in
-        hierarchy</code>.</li>
+        hierarchy</code>. A hidden or disabled radio or check fails the same way, naming the choice.</li>
+      <li><strong>A field without choices.</strong> <code>choose</code> on a text field fails with <code>the component
+        has no choices; choose works on an AbstractChoice or a RadioGroup</code>.</li>
       <li><strong>A field with a <code>FormComponentUpdatingBehavior</code>.</strong> <code>FormTester.select</code>
-        sends a request for it at once, which throws away every value set so far. <code>select</code> and
-        <code>choose</code> fail and say so; if you mean it, select through <code>formTester()</code>:</li>
+        sends a request for it at once, which throws away every value set so far. <code>choose</code> fails and
+        says so; if you mean it, select through <code>formTester()</code>:</li>
     </ul>
-    <div class="code"><pre><code data-lang="java">kit.form(locate(Form.class).withId("order")).formTester().select("speed", 1);</code></pre></div>
+    <div class="code"><pre><code data-lang="java">kit.form("order").formTester().select("speed", 1);</code></pre></div>
 
     <h2 id="messages">Failure messages<a class="anchor" href="#messages" aria-label="Link to this section">#</a></h2>
     <p>Every failure is an <code>AssertionError</code>. The messages follow a fixed format, specified and tested so it
@@ -557,9 +626,27 @@ Components of type Label:
     <div class="message"><pre>Expected exactly one match for an AjaxLink with id "ship" in OrdersPage, but found 3:
   - orders:0:ship
   - orders:1:ship
-  - orders:2:ship</pre></div>
-    <p>At most ten paths are listed, then how many more there are. <code>assertCount</code> lists its matches the same
-      way, starting with <code>Expected 2 matches for &#8230;</code>.</p>
+  - orders:2:ship
+To pick one, add:
+  - .inRowOf(&lt;element&gt;) for the row you mean; each match is in a row of ListView "orders"</pre></div>
+    <p>At most ten paths are listed, then how many more there are. After them come the refinements that would pick
+      one match, worked out from the page and checked against it, as code you can paste:</p>
+    <ul>
+      <li><code>.visible() for &lt;path&gt;, the only visible one</code>, when exactly one of the matches is visible:
+        a hidden duplicate, such as a feedback panel in a closed dialog, is the most common second match.</li>
+      <li><code>.inside(locate(AddressPanel.class)) for &lt;path&gt;</code>, for each of at most five matches whose
+        part of the tree holds no other match; <code>.withId("…")</code> is added to the type only when the type alone
+        doesn&#8217;t pick it.</li>
+      <li><code>.inRowOf(&lt;element&gt;)</code>, when each match is in a row of its own of the same repeater.</li>
+    </ul>
+    <div class="message"><pre>Expected exactly one match for a FeedbackPanel in OrdersPage, but found 2:
+  - feedback
+  - vault:vaultFeedback
+To pick one, add:
+  - .visible() for feedback, the only visible one
+  - .inside(locate(WebMarkupContainer.class)) for vault:vaultFeedback</pre></div>
+    <p><code>assertCount</code> lists its matches the same way, without hints, starting with <code>Expected 2 matches
+      for &#8230;</code>.</p>
 
     <h3 id="messages-wickettester">WicketTester&#8217;s own failures<a class="anchor" href="#messages-wickettester" aria-label="Link to this section">#</a></h3>
     <p>When the WicketTester or FormTester method fails, the locator&#8217;s description and the component&#8217;s path go
@@ -620,12 +707,15 @@ kit.assertLabel(locate(Label.class).withId("count"), "1");</code></pre></div>
 }</code></pre>
     </div>
     <div class="code"><pre><code data-lang="java">@Test
-void shipsAnOrder() {
+void givenAnOpenOrder_whenShippingIt_thenItsStatusIsShipped() {
+    // given
     tester.startPage(OrdersPage.class);
     var ordersPage = new OrdersPageObject(WicketTestkit.of(tester));
 
+    // when
     ordersPage.rowOf(globex).ship();
 
+    // then
     ordersPage.rowOf(globex).assertStatus("shipped");
 }</code></pre></div>
     <p>Name the locators in a page object, and failures speak its words as well:</p>
@@ -645,10 +735,14 @@ void shipsAnOrder() {
 class OrdersPageTests {
 
     @Test
-    void listsOpenOrders(WicketTester tester) {
+    void givenThreeOrders_whenOpeningThePage_thenItListsThem(WicketTester tester) {
+        // given
         var kit = WicketTestkit.of(tester);
+
+        // when
         tester.startPage(OrdersPage.class);
 
+        // then
         kit.assertCount(locate(Label.class).withId("customer"), 3);
     }
 }</code></pre></div>
@@ -674,6 +768,9 @@ class OrdersPageTests {
       <dt>Example tables name columns by id</dt>
       <dd>So <code>assertRows</code> can&#8217;t compare a <code>DataTable</code>, whose cells all have the id
         <code>cell</code>.</dd>
+      <dt>Radios belong to their group&#8217;s tree</dt>
+      <dd><code>choose</code> finds the radios below a <code>RadioGroup</code>, as <code>FormTester</code> does. A
+        <code>Radio</code> given its group in its constructor but placed outside it can&#8217;t be chosen.</dd>
       <dt>Ajax fallback buttons</dt>
       <dd><code>AjaxFallbackButton</code> extends <code>Button</code>, so <code>submit(button)</code> submits through it
         without Ajax.</dd>
@@ -683,8 +780,8 @@ class OrdersPageTests {
       <dt>Plain articles</dt>
       <dd>Descriptions put &#8220;an&#8221; before any vowel letter, so a <code>UserPanel</code> comes out as
         &#8220;an UserPanel&#8221;.</dd>
-      <dt>Wicket 10 and 11</dt>
-      <dd>Wicket 9 and older are not supported.</dd>
+      <dt>Wicket 11</dt>
+      <dd>For Wicket 10, use 0.2.0. Wicket 9 and older are not supported.</dd>
     </dl>
 
     <h2 id="reference">API reference<a class="anchor" href="#reference" aria-label="Link to this section">#</a></h2>
@@ -720,12 +817,14 @@ class OrdersPageTests {
           <tr><td><code>static of(WicketTester tester)</code></td><td>Wraps a tester.</td></tr>
           <tr><td><code>click(Locator&lt;?&gt;)</code></td><td><code>clickLink</code></td></tr>
           <tr><td><code>ajax(Locator&lt;?&gt;, String event)</code></td><td><code>executeAjaxEvent</code>; fails without a behavior for the event</td></tr>
-          <tr><td><code>form(Locator&lt;? extends Form&gt;)</code></td><td>A <code>FormHelper</code> for the form</td></tr>
+          <tr><td><code>form(Locator&lt;? extends Form&gt;)</code>, <code>form(String id)</code></td><td>A <code>FormHelper</code> for the form</td></tr>
           <tr><td><code>assertLabel(Locator&lt;? extends Label&gt;, String)</code></td><td><code>assertLabel</code></td></tr>
           <tr><td><code>assertVisible</code>, <code>assertInvisible</code>, <code>assertEnabled</code>, <code>assertDisabled</code></td><td>Their WicketTester namesakes</td></tr>
           <tr><td><code>assertModelObject(Locator&lt;?&gt;, Object)</code></td><td><code>assertModelValue</code></td></tr>
-          <tr><td><code>assertFeedback(Locator&lt;? extends FeedbackPanel&gt;, Serializable…)</code></td><td><code>assertFeedback</code></td></tr>
-          <tr><td><code>assertFeedbackOn(Locator&lt;?&gt;, Serializable…)</code></td><td><code>assertFeedbackMessages</code> for that component</td></tr>
+          <tr><td><code>assertFeedback(Locator&lt;? extends FeedbackPanel&gt;, int level, Serializable…)</code></td><td><code>assertFeedback</code>, every message at that level</td></tr>
+          <tr><td><code>assertNoFeedback(Locator&lt;? extends FeedbackPanel&gt;)</code></td><td>No shown messages</td></tr>
+          <tr><td><code>assertFeedbackOn(Locator&lt;?&gt;, int level, Serializable…)</code></td><td><code>assertFeedbackMessages</code> for that component, every message at that level</td></tr>
+          <tr><td><code>assertNoFeedbackOn(Locator&lt;?&gt;)</code></td><td>No messages for that component</td></tr>
           <tr><td><code>assertOnAjaxResponse(Locator&lt;?&gt;)</code></td><td><code>assertComponentOnAjaxResponse</code></td></tr>
           <tr><td><code>assertCount(Locator&lt;?&gt;, int)</code></td><td>How many match</td></tr>
           <tr><td><code>assertRows(Locator&lt;? extends AbstractRepeater&gt;, String table)</code></td><td>A repeater&#8217;s rows against an example table</td></tr>
@@ -735,18 +834,21 @@ class OrdersPageTests {
       </table>
     </div>
     <h3 id="ref-form"><code>FormHelper</code><a class="anchor" href="#ref-form" aria-label="Link to this section">#</a></h3>
+    <p>Each <code>field</code>, <code>checkBox</code>, <code>component</code> and <code>button</code> is a locator or
+      a <code>wicket:id</code>; see <a href="#forms-ids">By wicket:id</a>.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Method</th><th>Does</th></tr></thead>
         <tbody>
-          <tr><td><code>set(Locator&lt;? extends FormComponent&gt;, String)</code></td><td><code>FormTester.setValue</code></td></tr>
-          <tr><td><code>choose(Locator&lt;? extends AbstractChoice&gt;, Object)</code></td><td><code>FormTester.select</code> with the choice&#8217;s index</td></tr>
-          <tr><td><code>chooseAll(Locator&lt;? extends ListMultipleChoice&gt;, Object…)</code></td><td><code>FormTester.selectMultiple</code>, replacing the selection</td></tr>
-          <tr><td><code>check</code>, <code>uncheck(Locator&lt;? extends CheckBox&gt;)</code></td><td><code>FormTester.setValue</code> with <code>true</code> or <code>false</code></td></tr>
-          <tr><td><code>select(Locator&lt;? extends FormComponent&gt;, int)</code></td><td><code>FormTester.select</code></td></tr>
-          <tr><td><code>ajax(Locator&lt;?&gt;, String event)</code></td><td><code>executeAjaxEvent</code> with the values set so far</td></tr>
+          <tr><td><code>set(field, String)</code></td><td><code>FormTester.setValue</code></td></tr>
+          <tr><td><code>choose(field, Object)</code></td><td><code>FormTester.select</code> with the index of the equal choice; also for a <code>RadioGroup</code></td></tr>
+          <tr><td><code>choose(field, Class&lt;C&gt;, Predicate&lt;? super C&gt;, String)</code></td><td>The same, for the one choice the predicate accepts</td></tr>
+          <tr><td><code>chooseMultiple(field, Object…)</code></td><td><code>FormTester.selectMultiple</code>, replacing the selection; also for a <code>CheckGroup</code></td></tr>
+          <tr><td><code>chooseMultiple(field, Class&lt;C&gt;, Predicate&lt;? super C&gt;, String)</code></td><td>The same, for every choice the predicate accepts</td></tr>
+          <tr><td><code>check(checkBox)</code>, <code>uncheck(checkBox)</code></td><td><code>FormTester.setValue</code> with <code>true</code> or <code>false</code></td></tr>
+          <tr><td><code>ajax(component, String event)</code></td><td><code>executeAjaxEvent</code> with the values set so far</td></tr>
           <tr><td><code>submit()</code></td><td><code>FormTester.submit()</code></td></tr>
-          <tr><td><code>submit(Locator&lt;?&gt; button)</code></td><td><code>FormTester.submit(Component)</code>, through Ajax for Ajax buttons</td></tr>
+          <tr><td><code>submit(button)</code></td><td><code>FormTester.submit(Component)</code>, through Ajax for Ajax buttons</td></tr>
           <tr><td><code>formTester()</code></td><td>The <code>FormTester</code> itself</td></tr>
         </tbody>
       </table>
@@ -756,7 +858,7 @@ class OrdersPageTests {
     <p>wicket-testkit builds on the idea of
       <a href="https://github.com/otto-de/enhanced-wickettester">otto-de/enhanced-wickettester</a> (Apache 2.0), which
       selected Wicket components by matchers instead of paths, back in Wicket 7. wicket-testkit is a from-scratch
-      rewrite for Wicket 10 and shares no code with it: it wraps <code>WicketTester</code> instead of subclassing it,
+      rewrite, begun on Wicket 10 and now on Wicket 11, and shares no code with it: it wraps <code>WicketTester</code> instead of subclassing it,
       needs no TestNG, Hamcrest or commons-lang, and adds the row shortcut and the failure messages. The word
       &#8220;locator&#8221; is borrowed from <a href="https://playwright.dev/">Playwright</a>.</p>
     <p>Apache Wicket is a trademark of the Apache Software Foundation; this project is not part of it.
@@ -768,7 +870,7 @@ class OrdersPageTests {
   <div class="wrap">
     <div>
       <h2>wicket-testkit</h2>
-      <p>Test helpers for Apache Wicket 10 and 11. Apache License 2.0.</p>
+      <p>Test helpers for Apache Wicket 11. Apache License 2.0.</p>
     </div>
     <div>
       <h2>Read</h2>
