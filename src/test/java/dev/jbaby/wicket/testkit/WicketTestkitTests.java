@@ -80,17 +80,30 @@ class WicketTestkitTests {
         }
 
         @Test
-        @DisplayName("R1.2 a component started on its own is located and acted on like a page")
-        void givenACounterPanelStartedOnItsOwn_whenClickingItsIncrementLink_thenItsCountIsOne() {
+        @DisplayName("R1.2 the testkit locates descendants of a component started on its own")
+        void givenACounterPanelStartedOnItsOwn_whenLocatingItsCount_thenThePathIncludesThePanel() {
             // given
             tester.startComponentInPage(new CounterPanel("counter"));
             var count = locate(Label.class).withId("count");
 
             // when
-            kit.click(locate(AjaxLink.class).withId("increment"));
+            var path = kit.pathOf(count);
 
             // then
-            assertThat(kit.pathOf(count)).isEqualTo("counter:count");
+            assertThat(path).isEqualTo("counter:count");
+        }
+
+        @Test
+        @DisplayName("R1.2 the testkit clicks a link inside a component started on its own")
+        void givenACounterPanelStartedOnItsOwn_whenClickingItsIncrementLink_thenItsCountIsOne() {
+            // given
+            tester.startComponentInPage(new CounterPanel("counter"));
+            var increment = locate(AjaxLink.class).withId("increment");
+
+            // when
+            kit.click(increment);
+
+            // then
             tester.assertLabel("counter:count", "1");
         }
 
@@ -142,10 +155,14 @@ class WicketTestkitTests {
                     "panel"),
                 call("assertFeedback(panel, level, null)",
                     kit -> kit.assertFeedback(feedback, INFO, (Serializable[]) null), "expectedMessages"),
+                call("assertFeedback with a null message",
+                    kit -> kit.assertFeedback(feedback, INFO, "Shipped", null), "expectedMessages"),
                 call("assertFeedbackOn(null, level, messages)", kit -> kit.assertFeedbackOn(null, INFO, "Shipped"),
                     "component"),
                 call("assertFeedbackOn(component, level, null)",
                     kit -> kit.assertFeedbackOn(label, INFO, (Serializable[]) null), "expectedMessages"),
+                call("assertFeedbackOn with a null message",
+                    kit -> kit.assertFeedbackOn(label, INFO, (Serializable) null), "expectedMessages"),
                 call("assertNoFeedback(null)", kit -> kit.assertNoFeedback(null), "panel"),
                 call("assertNoFeedbackOn(null)", kit -> kit.assertNoFeedbackOn(null), "component"),
                 call("assertOnAjaxResponse(null)", kit -> kit.assertOnAjaxResponse(null), "component"),
@@ -441,10 +458,10 @@ class WicketTestkitTests {
         void givenAnOrderShippedByAjax_whenAssertingItsStatusWasOnTheResponse_thenItPasses() {
             // given
             kit.click(locate(AjaxLink.class).withId("ship").inRowOf(Order.GLOBEX_42));
+            var status = locate(Label.class).withId("status").inRowOf(Order.GLOBEX_42);
 
             // when
-            var failure = catchThrowable(
-                () -> kit.assertOnAjaxResponse(locate(Label.class).withId("status").inRowOf(Order.GLOBEX_42)));
+            var failure = catchThrowable(() -> kit.assertOnAjaxResponse(status));
 
             // then
             assertThat(failure).isNull();
@@ -455,10 +472,10 @@ class WicketTestkitTests {
         void givenAnOrderShippedByAjax_whenAssertingAnotherOrdersStatusWasOnTheResponse_thenItFails() {
             // given
             kit.click(locate(AjaxLink.class).withId("ship").inRowOf(Order.GLOBEX_42));
+            var otherStatus = locate(Label.class).withId("status").inRowOf(Order.ACME_41);
 
             // when
-            var failure = catchThrowable(
-                () -> kit.assertOnAjaxResponse(locate(Label.class).withId("status").inRowOf(Order.ACME_41)));
+            var failure = catchThrowable(() -> kit.assertOnAjaxResponse(otherStatus));
 
             // then
             assertThat(failure).isInstanceOf(AssertionError.class);

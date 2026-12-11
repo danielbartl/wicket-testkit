@@ -129,6 +129,8 @@ error is a different message to the user, so it fails:
 a visible FeedbackPanel (at feedback): expected only INFO messages, but found ERROR "Order saved."
 ```
 
+Both feedback assertions compare messages in any order and count each occurrence. Give
+validation errors as their displayed text, whether you assert on the panel or on the field.
 `assertNoFeedback` and `assertNoFeedbackOn` assert that there are none, at any level.
 
 For any `WicketTester` method without a counterpart here, `pathOf` gives you the path, and for any
@@ -176,8 +178,8 @@ kit.form("order").choose("country", Country.class, c -> c.code().equals("DE"), "
 If you pass your own entity anyway, the failure says that one of the choices shows the same but
 isn't equal, so `Country` may not implement `equals`, and suggests choosing by a predicate.
 
-`submit()` submits without a button. `submit(button)` submits through the button, using Ajax if it
-is an `AjaxButton` or `AjaxSubmitLink`, as `FormTester` does.
+`submit()` submits without a button. `submit(button)` requires an `IFormSubmittingComponent`,
+whether found by id or locator. It uses Ajax for an `AjaxButton` or `AjaxSubmitLink`.
 
 To fire an Ajax event on a field, such as "change" for an `AjaxFormComponentUpdatingBehavior`, use
 the form helper's `ajax`. It sends the values set so far, so the behavior sees the new input.
@@ -187,10 +189,12 @@ the form helper's `ajax`. It sends the values set so far, so the behavior sees t
 kit.form("order").choose("country", "Germany").ajax("country", "change");
 ```
 
-A form helper lives for one request. Until the tester handles another one, `kit.form(...)` returns
-the same helper, so a page object can fill in a form step by step. After a submit, an Ajax event
-or any other request, call `kit.form(...)` again. For anything the helper doesn't offer, such as
-files, `formTester()` returns the `FormTester` behind it.
+A form helper lives for one request. Page objects that call `WicketTestkit.of(tester)` separately
+share the same helper for a given form. If two forms share an input name, finish the first
+request before opening the second helper. The testkit rejects the second helper to protect the
+pending input. After a submit, an Ajax event or any other request, call `kit.form(...)` again.
+For anything the helper doesn't offer, such as files, `formTester()` returns the `FormTester`
+behind it.
 
 ### Example tables
 
@@ -348,6 +352,12 @@ Name the locators in a page object with `named`, and failures speak the domain's
 - **Fields that submit on change.** `choose` fails on a field with a
   `FormComponentUpdatingBehavior`, because `FormTester` would send a request for it at once and
   lose the values set so far. Select it through `formTester()` if you mean it.
+- **Several Ajax behaviors for one event.** WicketTester sends one request per behavior, and
+  only the first receives the pending input. The form helper rejects ambiguous events and Ajax
+  submit clicks before sending a request.
+- **Disabled choices.** `choose` and `chooseMultiple` check Wicket's protected
+  `AbstractChoice.isDisabled` hook. If module access prevents this check, selection fails.
+  The helper cannot detect options disabled only in custom markup or JavaScript.
 - **Radios belong to their group's tree.** `choose` finds the radios below a `RadioGroup`. A
   `Radio` given its group in its constructor but placed elsewhere can't be chosen, as with
   `FormTester`.

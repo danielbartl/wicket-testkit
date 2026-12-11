@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
 import org.apache.wicket.markup.html.list.ListItem;
@@ -103,7 +104,7 @@ final class Hints {
     }
 
     /// `.inRowOf(<element>)`, if the locator has no `inRowOf` and every match is in a row of its
-    /// own, all of the same repeater.
+    /// own, all of the same repeater, and the elements distinguish the rows.
     private static Optional<String> inRowOf(Locator<?> locator, MarkupContainer root,
             List<? extends Component> matches) {
         if (locator.isInRowOf()) {
@@ -122,9 +123,28 @@ final class Hints {
             return Optional.empty();
         }
         var repeater = repeaters.iterator().next();
+        if (!distinctElements(rows, repeater)) {
+            return Optional.empty();
+        }
         var name = Words.className(repeater.getClass());
         return Optional.of(".inRowOf(<element>) for the row you mean; each match is in a row of "
             + (repeater == root ? name : name + " " + Words.value(FailureMessage.path(repeater, root))));
+    }
+
+    /// inRowOf compares elements by equality and also matches rows enclosing the repeater.
+    private static boolean distinctElements(Set<ListItem<?>> rows, MarkupContainer repeater) {
+        var elements = new HashSet<>();
+        try {
+            for (var row : rows) {
+                var element = row.getDefaultModelObject();
+                if (element == null || !elements.add(element) || new Criterion.InRowOf(element).test(repeater)) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /// The nearest row the component is in, or `null`.

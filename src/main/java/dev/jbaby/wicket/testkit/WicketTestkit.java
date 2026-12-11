@@ -4,6 +4,7 @@ import dev.jbaby.wicket.testkit.locator.Locator;
 import dev.jbaby.wicket.testkit.locator.Words;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -14,11 +15,15 @@ import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
+import org.apache.wicket.MetaDataKey;
 import org.apache.wicket.Page;
 import org.apache.wicket.feedback.ComponentFeedbackMessageFilter;
 import org.apache.wicket.feedback.FeedbackMessage;
 import org.apache.wicket.markup.html.basic.Label;
 import org.apache.wicket.markup.html.form.Form;
+import org.apache.wicket.markup.html.form.FormComponent;
+import org.apache.wicket.markup.html.form.IFormSubmittingComponent;
+import org.apache.wicket.markup.html.form.ValidationErrorFeedback;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
 import org.apache.wicket.markup.repeater.AbstractRepeater;
 import org.apache.wicket.util.convert.IConverter;
@@ -54,10 +59,11 @@ public final class WicketTestkit {
     /// `FeedbackMessage.getLevelAsString()` gives them.
     private static final Map<Integer, String> LEVELS = levels();
 
-    private final WicketTester tester;
+    /// All wrappers of a tester share its pending request. WicketTester keeps earlier servlet
+    /// requests in its history, so store the helpers on the short-lived request cycle.
+    private static final MetaDataKey<PendingForms> FORM_HELPERS = new MetaDataKey<>() {};
 
-    /// The latest form helper for each form; [FormHelper#isCurrent()] tells whether it still holds.
-    private final Map<Form<?>, FormHelper> formHelpers = new IdentityHashMap<>();
+    private final WicketTester tester;
 
     private WicketTestkit(WicketTester tester) {
         this.tester = tester;
@@ -118,16 +124,66 @@ public final class WicketTestkit {
     ///
     /// @param form the locator of the form
     /// @return a helper that locates fields and buttons inside that form
+    /// @throws AssertionError also if another form in this request shares an input name
     public FormHelper form(@SuppressWarnings("rawtypes") Locator<? extends Form> form) {
         var located = (Form<?>) locateVisible(notNull(form, "form"));
-        var current = formHelpers.get(located);
-        if (current != null && current.isCurrent()) {
+        var pending = pendingForms();
+        var current = pending.helpers.get(located);
+        if (current != null) {
             return current;
         }
+        var names = pending.checkInputs(form, located);
         var formTester = delegateAndGet(form, located, () -> tester.newFormTester(located.getPageRelativePath()));
         var helper = new FormHelper(tester, form, located, formTester);
-        formHelpers.put(located, helper);
+        pending.helpers.put(located, helper);
+        names.forEach(name -> pending.owners.put(name, located));
         return helper;
+    }
+
+    private PendingForms pendingForms() {
+        var cycle = tester.getRequestCycle();
+        var pending = cycle.getMetaData(FORM_HELPERS);
+        // setRequest can replace the request within a cycle.
+        if (pending == null || pending.request != tester.getRequest()) {
+            pending = new PendingForms(tester.getRequest());
+            cycle.setMetaData(FORM_HELPERS, pending);
+        }
+        return pending;
+    }
+
+    private static final class PendingForms {
+        private final Object request;
+        private final Map<Form<?>, FormHelper> helpers = new IdentityHashMap<>();
+        private final Map<String, Form<?>> owners = new HashMap<>();
+
+        PendingForms(Object request) {
+            this.request = request;
+        }
+
+        /// FormTester immediately writes field values under names relative to the root form.
+        /// Wicket also interprets a parameter named after a submit link as a button press.
+        List<String> checkInputs(Locator<?> locator, Form<?> form) {
+            var names = new ArrayList<String>();
+            form.visitChildren((child, visit) -> {
+                String name;
+                if (child instanceof IFormSubmittingComponent submitter) {
+                    name = submitter.getInputName();
+                } else if (child instanceof FormComponent<?> field && field.isVisibleInHierarchy()
+                        && field.isEnabledInHierarchy()) {
+                    name = field.getInputName();
+                } else {
+                    return;
+                }
+                var other = owners.get(name);
+                if (other != null) {
+                    throw new AssertionError(prefix(locator, form) + "input " + Words.value(name)
+                        + " is shared with the form at " + other.getPageRelativePath()
+                        + ". Submit one form per request.");
+                }
+                names.add(name);
+            });
+            return names;
+        }
     }
 
     /// Starts filling in the form with a `wicket:id`, as [#form(Locator)] does with
@@ -227,9 +283,9 @@ public final class WicketTestkit {
     }
 
     /// Asserts the messages a feedback panel shows and their level: exactly the given messages,
-    /// in any order, as `WicketTester.assertFeedback` compares them, and every one of them at the
-    /// level. A message at another level fails, so "Order saved." shown as an error doesn't pass
-    /// as info.
+    /// in any order, counting repeats, and every one at that level. Give validation errors as
+    /// their displayed text. A message at another level fails, so "Order saved." shown as an
+    /// error doesn't pass as info.
     ///
     /// ```java
     /// import static org.apache.wicket.feedback.FeedbackMessage.SUCCESS;
@@ -249,10 +305,12 @@ public final class WicketTestkit {
     public void assertFeedback(Locator<? extends FeedbackPanel> panel, int level,
             Serializable... expectedMessages) {
         notNull(panel, "panel");
-        requireLevelAndMessages(level, notNull(expectedMessages, "expectedMessages"), "assertNoFeedback(panel)");
+        var expected = expectedFeedback(level, expectedMessages, "assertNoFeedback(panel)");
         var located = (FeedbackPanel) locateVisible(panel);
-        delegate(panel, located, () -> tester.assertFeedback(located.getPageRelativePath(), expectedMessages));
-        requireAtLevel(panel, located, level, located.getFeedbackMessagesModel().getObject());
+        var messages = located.getFeedbackMessagesModel().getObject();
+        delegate(panel, located, () -> tester.assertFeedback(located.getPageRelativePath(),
+            panelExpectations(expected, messages)));
+        requireFeedback(panel, located, level, expected, messages);
     }
 
     /// Asserts that a feedback panel shows no messages, at any level, as `WicketTester.assertFeedback`
@@ -269,8 +327,8 @@ public final class WicketTestkit {
     }
 
     /// Asserts the feedback messages of one component, such as a form field, and their level:
-    /// exactly the given messages, in any order, as `WicketTester.assertFeedbackMessages` does with
-    /// a `ComponentFeedbackMessageFilter` for it, and every one of them at the level.
+    /// exactly the given messages, in any order, counting repeats, and every one at that level.
+    /// Give validation errors as their displayed text.
     ///
     /// ```java
     /// import static org.apache.wicket.feedback.FeedbackMessage.ERROR;
@@ -286,12 +344,11 @@ public final class WicketTestkit {
     ///     use [#assertNoFeedbackOn(Locator)] to assert that there are none
     public void assertFeedbackOn(Locator<?> component, int level, Serializable... expectedMessages) {
         notNull(component, "component");
-        requireLevelAndMessages(level, notNull(expectedMessages, "expectedMessages"),
-            "assertNoFeedbackOn(component)");
+        var expected = expectedFeedback(level, expectedMessages, "assertNoFeedbackOn(component)");
         var located = locate(component);
         var filter = new ComponentFeedbackMessageFilter(located);
-        delegate(component, located, () -> tester.assertFeedbackMessages(filter, expectedMessages));
-        requireAtLevel(component, located, level, tester.getFeedbackMessages(filter));
+        delegate(component, located, () -> tester.assertFeedbackMessages(filter, expected));
+        requireFeedback(component, located, level, expected, tester.getFeedbackMessages(filter));
     }
 
     /// Asserts that a component, such as a form field, has no feedback messages, at any level, as
@@ -475,8 +532,12 @@ public final class WicketTestkit {
         return text == null ? "" : text;
     }
 
-    /// Fails unless the level is one of [#LEVELS] and there is a message.
-    private static void requireLevelAndMessages(int level, Serializable[] expectedMessages, String instead) {
+    /// Validates the arguments before locating the component.
+    private static Serializable[] expectedFeedback(int level, Serializable[] expectedMessages, String instead) {
+        notNull(expectedMessages, "expectedMessages");
+        for (var message : expectedMessages) {
+            notNull(message, "expectedMessages");
+        }
         if (!LEVELS.containsKey(level)) {
             var names = new ArrayList<>(LEVELS.values());
             var last = names.remove(names.size() - 1);
@@ -487,19 +548,55 @@ public final class WicketTestkit {
             throw new IllegalArgumentException(
                 "expectedMessages must not be empty; to assert that there are none, use " + instead);
         }
+        return Arrays.stream(expectedMessages).map(WicketTestkit::feedbackValue).toArray(Serializable[]::new);
     }
 
-    /// Fails if any of the messages has another level than the given one.
-    private static void requireAtLevel(Locator<?> locator, Component component, int level,
-            List<FeedbackMessage> messages) {
+    /// WicketTester.assertFeedbackMessages unwraps only validation errors.
+    private static Serializable feedbackValue(Serializable message) {
+        return message instanceof ValidationErrorFeedback ? message.toString() : message;
+    }
+
+    /// The panel assertion compares the original wrappers. Pass it the wrapper for each
+    /// matching text and leave missing expectations intact for WicketTester's diagnostics.
+    private static Serializable[] panelExpectations(Serializable[] expected, List<FeedbackMessage> messages) {
+        if (messages == null) {
+            return expected; // WicketTester reports a null panel model
+        }
+        var forPanel = new ArrayList<>(List.of(expected));
+        for (var message : messages) {
+            if (message.getMessage() instanceof ValidationErrorFeedback error) {
+                int index = forPanel.indexOf(error.toString());
+                if (index >= 0) {
+                    forPanel.set(index, error);
+                }
+            }
+        }
+        return forPanel.toArray(Serializable[]::new);
+    }
+
+    /// WicketTester checks size and membership, but can match the same occurrence twice.
+    /// Compare counts before checking levels.
+    private static void requireFeedback(Locator<?> locator, Component component, int level,
+            Serializable[] expectedMessages, List<FeedbackMessage> messages) {
+        var expected = List.of(expectedMessages);
+        var actual = messages.stream().map(message -> feedbackValue(message.getMessage())).toList();
+        if (!occurrences(expected).equals(occurrences(actual))) {
+            delegate(locator, component, () -> WicketTesterHelper.failWithVerboseMessage(expected, actual));
+        }
         var others = messages.stream()
             .filter(message -> message.getLevel() != level)
-            .map(message -> message.getLevelAsString() + " " + Words.value(message.getMessage()))
+            .map(message -> message.getLevelAsString() + " " + Words.value(feedbackValue(message.getMessage())))
             .toList();
         if (!others.isEmpty()) {
             throw new AssertionError(prefix(locator, component) + "expected only " + LEVELS.get(level)
                 + " messages, but found " + String.join(", ", others));
         }
+    }
+
+    private static Map<Serializable, Integer> occurrences(List<Serializable> messages) {
+        var counts = new HashMap<Serializable, Integer>();
+        messages.forEach(message -> counts.merge(message, 1, Integer::sum));
+        return counts;
     }
 
     /// The page the tester rendered last.
@@ -530,13 +627,14 @@ public final class WicketTestkit {
         return component;
     }
 
-    /// Fails unless the component has an Ajax behavior for the event, where
-    /// `WicketTester.executeAjaxEvent` would silently do nothing.
-    static void requireAjaxBehavior(Locator<?> locator, Component component, String event) {
-        if (WicketTesterHelper.findAjaxEventBehaviors(component, event).isEmpty()) {
+    /// Returns how many behaviors WicketTester will execute, failing if it would do nothing.
+    static int requireAjaxBehavior(Locator<?> locator, Component component, String event) {
+        int count = WicketTesterHelper.findAjaxEventBehaviors(component, event).size();
+        if (count == 0) {
             throw new AssertionError(prefix(locator, component)
                 + "the component has no Ajax behavior for the event \"" + event + "\"");
         }
+        return count;
     }
 
     /// Runs the WicketTester or FormTester method that does the job for the component, and puts

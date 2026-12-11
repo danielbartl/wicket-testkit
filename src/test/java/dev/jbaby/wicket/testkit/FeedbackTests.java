@@ -16,17 +16,22 @@ import org.apache.wicket.feedback.FencedFeedbackPanel;
 import org.apache.wicket.markup.html.form.TextField;
 import org.apache.wicket.markup.html.link.Link;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
+import org.apache.wicket.model.Model;
 import org.apache.wicket.util.tester.WicketTester;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Each test starts with the id of the requirement it proves.
 /// The requirements live in this package's `package-info.java`.
 /// The tests click the links of a rendered `FeedbackPage`, whose Javadoc shows its component tree.
 @SuppressWarnings("rawtypes")
 class FeedbackTests {
+
+    static final String REQUIRED_CUSTOMER = "'Customer' is required.";
 
     final Locator<FeedbackPanel> feedback = locate(FeedbackPanel.class).withId("feedback");
     final Locator<FencedFeedbackPanel> fenced = locate(FencedFeedbackPanel.class).withId("fenced");
@@ -50,6 +55,19 @@ class FeedbackTests {
     /// Clicks one of the page's links, each of which says something at some level.
     void click(String link) {
         kit.click(locate(Link.class).withId(link));
+    }
+
+    void submitWithoutRequiredCustomer() {
+        TextField<?> field = kit.one(customer);
+        field.setRequired(true).setLabel(Model.of("Customer"));
+        kit.form("order").set("customer", "").submit();
+    }
+
+    void reportRepeatedError() {
+        var field = kit.one(customer);
+        field.error("Blocked");
+        field.error("Unknown");
+        field.error("Blocked");
     }
 
     @Test
@@ -117,6 +135,90 @@ class FeedbackTests {
 
         // then
         assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.7 a repeated expectation cannot stand in for another error on the panel")
+    void givenTwoDifferentErrors_whenExpectingOneTwice_thenTheFailureNamesTheOther() {
+        // given
+        click("blocked");
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, ERROR, "Payment failed.", "Payment failed."));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class)
+            .hasMessageStartingWith("a FeedbackPanel with id \"feedback\" (at feedback): ")
+            .hasMessageContaining("Customer is blocked.");
+    }
+
+    @Test
+    @DisplayName("R5.7 a panel can show repeated messages alongside a different message")
+    void givenTwoEqualMessagesOnThePanel_whenAssertingBothInAnotherOrder_thenItPasses() {
+        // given
+        reportRepeatedError();
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, ERROR, "Unknown", "Blocked", "Blocked"));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @ValueSource(strings = {"feedback", "fenced"})
+    @DisplayName("R5.7 assertFeedback accepts a validation error's displayed text")
+    void givenARequiredFieldLeftEmpty_whenAssertingTheDisplayedErrorOnThePanel_thenItPasses(String panelId) {
+        // given
+        submitWithoutRequiredCustomer();
+        var panel = locate(FeedbackPanel.class).withId(panelId);
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(panel, ERROR, REQUIRED_CUSTOMER));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.10 assertFeedbackOn accepts a validation error's displayed text")
+    void givenARequiredFieldLeftEmpty_whenAssertingTheDisplayedErrorOnTheField_thenItPasses() {
+        // given
+        submitWithoutRequiredCustomer();
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, ERROR, REQUIRED_CUSTOMER));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.10 assertFeedbackOn accepts repeated messages in any order")
+    void givenARepeatedError_whenExpectingItTwiceInAnotherOrder_thenItPasses() {
+        // given
+        reportRepeatedError();
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, ERROR, "Unknown", "Blocked", "Blocked"));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.10 assertFeedbackOn rejects the wrong occurrence counts")
+    void givenARepeatedError_whenExpectingAnotherErrorTwice_thenItFails() {
+        // given
+        reportRepeatedError();
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, ERROR, "Blocked", "Unknown", "Unknown"));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class)
+            .hasMessageStartingWith("a TextField with id \"customer\" (at order:customer): ")
+            .hasMessageContaining("Blocked").hasMessageContaining("Unknown");
     }
 
     @Test

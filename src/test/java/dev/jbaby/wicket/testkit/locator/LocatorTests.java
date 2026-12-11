@@ -498,6 +498,34 @@ class LocatorTests {
         }
 
         @Test
+        @DisplayName("R2.13 comparison signs do not turn plain text into a tag")
+        void givenAComparisonInALabel_whenLocatingWithoutIt_thenNothingMatches() {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<String>("age").setLabel(Model.of("Age < 18 or > 65")));
+
+            // when
+            var matches = locate(TextField.class).withLabel("Age 65").all(root);
+
+            // then
+            assertThat(matches).isEmpty();
+        }
+
+        @Test
+        @DisplayName("R2.13 formatted labels keep comparison signs in their text")
+        void givenATagWithAQuotedAngleBracket_whenLocatingByText_thenOnlyMarkupIsRemoved() {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<String>("age").setLabel(Model.of("<b title=\"x > y\">Age</b> < 18 or &gt; 65")));
+
+            // when
+            var matches = paths(locate(TextField.class).withLabel("Age < 18 or > 65").all(root));
+
+            // then
+            assertThat(matches).containsExactly("age");
+        }
+
+        @Test
         @DisplayName("R2.14 a primitive type given to withModelObject stands for its wrapper type")
         void givenThePrimitiveTypeInt_whenLocatingByModelObject_thenIntegersMatch() {
             // given
@@ -747,13 +775,16 @@ class LocatorTests {
         void givenALocatorOfAllLabels_whenRefiningItById_thenTheOriginalStillMatchesAllLabels() {
             // given
             var labels = locate(Label.class);
+            var before = paths(labels.all(page));
 
             // when
             var title = labels.withId("title");
+            var refinedMatches = paths(title.all(page));
+            var originalMatches = paths(labels.all(page));
 
             // then
-            assertThat(paths(title.all(page))).containsExactly("title");
-            assertThat(paths(labels.all(page))).contains("title", "headline", "user:name");
+            assertThat(refinedMatches).containsExactly("title");
+            assertThat(originalMatches).containsExactlyElementsOf(before);
             assertThat(labels).hasToString("a Label");
         }
 
@@ -896,9 +927,10 @@ class LocatorTests {
                 return "Customer";
             };
             root.add(new TextField<String>("field").setLabel(recordedLabel));
+            var labels = locate(Label.class).withLabel("Customer");
 
             // when
-            var failure = catchThrowable(() -> locate(Label.class).withLabel("Customer").one(root));
+            var failure = catchThrowable(() -> labels.one(root));
 
             // then
             assertThat(failure).isInstanceOf(AssertionError.class);
@@ -1283,12 +1315,14 @@ class LocatorTests {
         void givenANamedLocator_whenLocatingAll_thenItMatchesWhatTheUnnamedOneMatches() {
             // given
             var customers = locate(Label.class).withId("customer");
+            var unnamedMatches = customers.all(page);
+            var named = customers.named("the customers");
 
             // when
-            var matches = customers.named("the customers").all(page);
+            var matches = named.all(page);
 
             // then
-            assertThat(matches).containsExactlyElementsOf(customers.all(page));
+            assertThat(matches).containsExactlyElementsOf(unnamedMatches);
         }
 
         @Test

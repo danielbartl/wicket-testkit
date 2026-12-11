@@ -2,7 +2,6 @@ package dev.jbaby.wicket.testkit.locator;
 
 import static java.util.stream.Collectors.joining;
 
-import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -131,7 +130,7 @@ public final class Locator<T extends Component> {
         notNull(predicate, "predicate");
         @SuppressWarnings("unchecked") // ModelObjectWhere applies it to model objects of type M only
         var anyModelObject = (Predicate<Object>) predicate;
-        return with(new Criterion.ModelObjectWhere(boxed(modelObjectType), anyModelObject, described(description)));
+        return with(new Criterion.ModelObjectWhere(Words.boxed(modelObjectType), anyModelObject, described(description)));
     }
 
     /// Narrows this locator down to components that are visible in hierarchy: they and all
@@ -205,7 +204,7 @@ public final class Locator<T extends Component> {
         notNull(predicate, "predicate");
         @SuppressWarnings("unchecked") // InRowWhere applies it to elements of type E only
         var anyElement = (Predicate<Object>) predicate;
-        return with(new Criterion.InRowWhere(boxed(elementType), anyElement, described(description)));
+        return with(new Criterion.InRowWhere(Words.boxed(elementType), anyElement, described(description)));
     }
 
     /// Narrows this locator down to components that a predicate accepts. The description says
@@ -320,11 +319,6 @@ public final class Locator<T extends Component> {
 
     private static <V> V notNull(V value, String parameter) {
         return Objects.requireNonNull(value, () -> parameter + " must not be null");
-    }
-
-    /// The wrapper type of a primitive type, any other type as it is.
-    private static Class<?> boxed(Class<?> type) {
-        return type.isPrimitive() ? MethodType.methodType(type).wrap().returnType() : type;
     }
 
     /// The description, if it isn't blank.

@@ -11,6 +11,8 @@ import static java.util.stream.Collectors.joining;
 
 import dev.jbaby.wicket.testkit.locator.Locator;
 import dev.jbaby.wicket.testkit.locator.Words;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -19,6 +21,8 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
+import org.apache.wicket.ajax.markup.html.form.AjaxButton;
+import org.apache.wicket.ajax.markup.html.form.AjaxSubmitLink;
 import org.apache.wicket.markup.html.form.AbstractChoice;
 import org.apache.wicket.markup.html.form.Check;
 import org.apache.wicket.markup.html.form.CheckBox;
@@ -52,8 +56,13 @@ import org.apache.wicket.util.tester.WicketTester;
 /// ```
 ///
 /// A form helper lives for one request. Until the tester handles another one, `form` returns the
-/// same helper for the same form, so page objects can fill in a form step by step. Once a submit,
-/// an Ajax event or anything else has sent a request, the helper fails; call `form` again.
+/// same helper for the same form across all wrappers of the tester. Forms that share input
+/// names need separate requests. After a submit, an Ajax event or any other request, call
+/// `form` again.
+///
+/// For an `AbstractChoice`, `choose` and `chooseMultiple` check the protected `isDisabled`
+/// method and fail if it is inaccessible. They cannot detect options disabled only in custom
+/// markup or JavaScript.
 public final class FormHelper {
 
     /// How many choices a failure message lists.
@@ -129,7 +138,7 @@ public final class FormHelper {
     /// @param choice the choice, compared with `equals`
     /// @return this helper
     /// @throws AssertionError also if the field has no such choice, the message listing the
-    ///     choices it has, or if its radio is not visible or not enabled in hierarchy
+    ///     choices it has, if the choice is disabled, or if its radio is not visible in hierarchy
     public FormHelper choose(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Object choice) {
         notNull(field, "field");
@@ -234,7 +243,7 @@ public final class FormHelper {
     /// @param choices the choices to select, compared with `equals`
     /// @return this helper
     /// @throws AssertionError also if the field lacks one of the choices, the message listing the
-    ///     choices it has, or if a check is not visible or not enabled in hierarchy
+    ///     choices it has, if a choice is disabled, or if a check is not visible in hierarchy
     public FormHelper chooseMultiple(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Object... choices) {
         notNull(field, "field");
@@ -397,13 +406,13 @@ public final class FormHelper {
     ///
     /// @param component the locator of the component, inside this form
     /// @param event the event, such as `change` or `blur`
-    /// @throws AssertionError also if the component has no Ajax behavior for the event
+    /// @throws AssertionError also if the component has no Ajax behavior or several for the event
     public void ajax(Locator<?> component, String event) {
         notNull(component, "component");
         notNull(event, "event");
         requireCurrent();
         var located = requireVisible(component, component.one(form));
-        requireAjaxBehavior(component, located, event);
+        requireSingleAjaxBehavior(component, located, event);
         delegate(component, located, () -> tester.executeAjaxEvent(located, event));
     }
 
@@ -443,11 +452,18 @@ public final class FormHelper {
     /// ```
     ///
     /// @param button the locator of the button, inside this form
-    /// @throws AssertionError also if the button is not enabled in hierarchy
+    /// @throws AssertionError also if the component is not an enabled `IFormSubmittingComponent`
+    ///     or an Ajax button has multiple click behaviors
     public void submit(Locator<?> button) {
         notNull(button, "button");
         requireCurrent();
         var located = locateUsable(button);
+        if (!(located instanceof IFormSubmittingComponent)) {
+            throw new AssertionError(prefix(button, located) + "the component does not submit a form");
+        }
+        if (located instanceof AjaxButton || located instanceof AjaxSubmitLink) {
+            requireSingleAjaxBehavior(button, located, "click");
+        }
         delegate(button, located, () -> formTester.submit(located));
     }
 
@@ -491,15 +507,20 @@ public final class FormHelper {
         return locate(type).withId(id);
     }
 
-    /// Whether the tester is still on the request this helper started with.
-    boolean isCurrent() {
-        return tester.getRequest() == request;
-    }
-
     private void requireCurrent() {
-        if (!isCurrent()) {
+        if (tester.getRequest() != request) {
             throw new AssertionError(prefix(formLocator, form)
                 + "the tester has handled a request since this form helper was created; call form again");
+        }
+    }
+
+    /// WicketTester sends a request per matching behavior. Only the first gets the form input.
+    private static void requireSingleAjaxBehavior(Locator<?> locator, Component component, String event) {
+        int count = requireAjaxBehavior(locator, component, event);
+        if (count > 1) {
+            throw new AssertionError(prefix(locator, component) + "the component has " + count
+                + " Ajax behaviors for the event " + Words.value(event)
+                + ". Only the first would receive the form input.");
         }
     }
 
@@ -541,10 +562,10 @@ public final class FormHelper {
             return null;
         }
 
-        /// The index `FormTester` takes for the choice at an index, once its radio or check, if it
-        /// has one, is visible and enabled in hierarchy.
+        /// The index `FormTester` takes for the choice, once it is available to the user.
         int formTesterIndex(Locator<?> field, Component located, int index) {
-            if (options == null) {
+            if (located instanceof AbstractChoice<?, ?> choice) {
+                requireEnabledChoice(field, choice, choices.get(index), index);
                 return index;
             }
             var option = options.get(index);
@@ -556,6 +577,26 @@ public final class FormHelper {
                 throw new AssertionError(prefix(field, located) + choice + " is not enabled in hierarchy");
             }
             return counted.indexOf(option);
+        }
+
+        /// Wicket exposes option availability only through this protected hook. Call the
+        /// override with the same arguments AbstractChoice uses while rendering the option.
+        private static void requireEnabledChoice(Locator<?> locator, AbstractChoice<?, ?> field,
+                Object choice, int index) {
+            try {
+                var lookup = MethodHandles.privateLookupIn(AbstractChoice.class, MethodHandles.lookup());
+                var signature = MethodType.methodType(boolean.class, Object.class, int.class, String.class);
+                var isDisabled = lookup.findVirtual(AbstractChoice.class, "isDisabled", signature);
+                if ((boolean) isDisabled.invokeExact(field, choice, index, field.getValue())) {
+                    throw new AssertionError(prefix(locator, field) + "the choice " + Words.value(choice)
+                        + " is disabled");
+                }
+            } catch (RuntimeException | Error failure) {
+                throw failure;
+            } catch (Throwable failure) {
+                throw new AssertionError(prefix(locator, field)
+                    + "cannot check AbstractChoice.isDisabled for " + Words.value(choice), failure);
+            }
         }
     }
 
@@ -625,7 +666,7 @@ public final class FormHelper {
         if (notNull(description, "description").isBlank()) {
             throw new IllegalArgumentException("description must not be blank");
         }
-        return new Accepting(type, (Predicate<Object>) predicate, description);
+        return new Accepting(Words.boxed(type), (Predicate<Object>) predicate, description);
     }
 
     /// The indexes of the choices accepted, at least one.

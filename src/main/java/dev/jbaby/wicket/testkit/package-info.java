@@ -63,6 +63,9 @@
 /// - **shown messages**: the messages in a feedback panel's feedback messages model
 ///   (`FeedbackPanel.getFeedbackMessagesModel()`), as `WicketTester.assertFeedback` reads them,
 ///   so the fence of a `FencedFeedbackPanel` counts.
+/// - **exact feedback**: every occurrence of each expected message counts, in any order.
+///   A `ValidationErrorFeedback` counts as its displayed text, as in
+///   `WicketTester.assertFeedbackMessages`. Other messages keep their own equality.
 ///
 /// Description, path, root and the failure messages of a locator are defined in
 /// `dev.jbaby.wicket.testkit.locator`.
@@ -118,7 +121,8 @@
 ///   _(why: Wicket ignores the input of a disabled field, so the value would be lost without
 ///   a word, and nobody can click a disabled button, though FormTester submits through it)_
 /// - R4.9 — When `form` is called again for the same form before the tester has handled
-///   another request, the testkit shall return the same form helper, with the values set so far.
+///   another request, the testkit shall return the same form helper, with the values set so far,
+///   across all wrappers of that tester.
 ///   _(why: a second FormTester would add the form's current values to the request again, and
 ///   which value wins would be left to chance)_
 /// - R4.10 — If the tester has handled a request since the form helper was created, then the
@@ -131,8 +135,8 @@
 ///   `the component has a FormComponentUpdatingBehavior, which FormTester would run at once,
 ///   losing the values set so far; use formTester() to select it anyway`.
 ///   _(why: `FormTester.select` sends a request of its own for that behavior)_
-/// - R4.12 — When `ajax` is called on the form helper with an event, the form helper shall fire
-///   that event on the located component with the values set so far, as
+/// - R4.12 — When `ajax` is called on the form helper with an event matching one behavior, the
+///   form helper shall fire that event on the located component with the values set so far, as
 ///   `WicketTester.executeAjaxEvent` does.
 ///   _(why: an `AjaxFormComponentUpdatingBehavior` reads the field's input from the request)_
 /// - R4.13 — When `formTester` is called, the form helper shall return its `FormTester`, with
@@ -272,6 +276,19 @@
 ///   component's class, as the locator's R6.1 names classes.
 ///   _(why: the locator for a `wicket:id` names the kind of component the method needs, such as
 ///   a `FormComponent` for `choose`; the class that was found says which component it is)_
+/// - R4.34 — If two forms share an input name in the same request, `form` shall reject the
+///   second helper with an `AssertionError` naming both forms and the input, before changing
+///   the pending values.
+///   _(why: even creating a `FormTester` writes to the shared request)_
+/// - R4.35 — If the component located by `submit` does not implement `IFormSubmittingComponent`,
+///   the form helper shall throw an `AssertionError` before setting any submit marker.
+/// - R4.36 — If multiple Ajax behaviors match the form helper's event or an Ajax submit's click,
+///   the form helper shall throw an `AssertionError` before sending any request.
+///   _(why: WicketTester sends a request per behavior, and only the first receives the input)_
+/// - R4.37 — If `AbstractChoice.isDisabled` disables a requested choice, then `choose` and
+///   `chooseMultiple` shall throw an `AssertionError` naming the choice before changing the input.
+/// - R4.38 — Where `choose` or `chooseMultiple` is given a primitive type for a predicate, the
+///   form helper shall use its wrapper type.
 ///
 /// Choosing from a radio group whose radios a `ListView` renders, one per shipping speed:
 ///
@@ -293,8 +310,8 @@
 /// - R5.6 — When `assertModelObject` is called, the testkit shall check the located component's
 ///   model object as `WicketTester.assertModelValue` does.
 /// - R5.7 — When `assertFeedback` is called with a level and messages, the testkit shall check
-///   that the located feedback panel's shown messages are exactly the given messages, in any
-///   order, as `WicketTester.assertFeedback` does, and that each of them has the given level.
+///   the located feedback panel's shown messages with `WicketTester.assertFeedback`, require
+///   exact feedback and check that each message has the given level.
 ///   _(why: a message at the wrong level is a different message to the user; "Order saved."
 ///   shown as an error must fail)_
 /// - R5.8 — When `assertOnAjaxResponse` is called, the testkit shall check that the last Ajax
@@ -304,9 +321,9 @@
 ///   component's model object is `null`.
 ///   _(why: a test can then assert that a field was cleared)_
 /// - R5.10 — When `assertFeedbackOn` is called with a level and messages, the testkit shall
-///   check that the located component has exactly the given feedback messages, in any order, as
-///   `WicketTester.assertFeedbackMessages` does with a `ComponentFeedbackMessageFilter` for the
-///   component, and that each of them has the given level.
+///   check the located component's messages with `WicketTester.assertFeedbackMessages` and a
+///   `ComponentFeedbackMessageFilter`, require exact feedback and check that each message has
+///   the given level.
 /// - R5.11 — When `assertNoFeedbackOn` is called, the testkit shall check that the located
 ///   component has no feedback messages, at any level.
 /// - R5.12 — When `assertNoFeedback` is called, the testkit shall check that the located

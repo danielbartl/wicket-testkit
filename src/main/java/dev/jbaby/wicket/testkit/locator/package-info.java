@@ -80,7 +80,8 @@
 ///   _(why: entities that are loaded again for every request often equal only themselves, as
 ///   for rows in R3.4)_
 /// - R2.13 — The locator shall match a label as it is written, and also as text: without its
-///   markup tags, and with its character entities decoded.
+///   markup tags, and with its character entities decoded. Comparison signs in plain text
+///   such as `Age < 18 or > 65` shall be preserved.
 ///   _(why: Wicket takes a `<wicket:label>`'s body as markup, such as
 ///   `Terms &amp; <b>conditions</b>` for "Terms & conditions", while a label from `setLabel`
 ///   is plain text, such as "Age < 18 or > 65")_
@@ -237,7 +238,8 @@
 ///   _(why: a hint is code the reader can paste, and scoping by type is how tests usually scope;
 ///   the id is added only when the type alone doesn't pick the match)_
 /// - R7.12 — Where the locator has no `inRowOf`, and every match is in a row of its own and all
-///   those rows belong to the same repeater, the locator shall give the hint
+///   those rows belong to the same repeater with a distinct, non-null element for each match,
+///   the locator shall give the hint
 ///   `.inRowOf(<element>) for the row you mean; each match is in a row of <repeater>`, where
 ///   `<repeater>` is the repeater's class name followed by ` "<path>"`, or its class name alone
 ///   if the repeater is the root.

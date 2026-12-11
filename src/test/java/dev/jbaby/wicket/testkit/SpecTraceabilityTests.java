@@ -48,26 +48,21 @@ class SpecTraceabilityTests {
         packages.addAll(packagesWithIds(TEST, TESTED));
         return packages.stream().map(pkg -> dynamicTest(packageName(pkg), () -> {
             // given
-            var spec = MAIN.resolve(pkg);
-            var tests = TEST.resolve(pkg);
+            var name = packageName(pkg);
+            var declared = declaredIds(MAIN.resolve(pkg));
+            var required = new TreeSet<>(declared);
+            var tested = testedIds(TEST.resolve(pkg));
 
             // when
-            var declared = declaredIds(spec);
-            var required = new TreeSet<>(declared);
-            var tested = testedIds(tests);
+            var untested = without(required, tested);
+            var unknown = without(tested, required);
+            var repeated = duplicates(declared);
 
             // then
-            var name = packageName(pkg);
             assertAll(
-                () -> assertThat(without(required, tested))
-                    .as(name + ": requirements without a test")
-                    .isEmpty(),
-                () -> assertThat(without(tested, required))
-                    .as(name + ": tests without a requirement")
-                    .isEmpty(),
-                () -> assertThat(duplicates(declared))
-                    .as(name + ": requirements declared twice")
-                    .isEmpty());
+                () -> assertThat(untested).as(name + ": requirements without a test").isEmpty(),
+                () -> assertThat(unknown).as(name + ": tests without a requirement").isEmpty(),
+                () -> assertThat(repeated).as(name + ": requirements declared twice").isEmpty());
         }));
     }
 

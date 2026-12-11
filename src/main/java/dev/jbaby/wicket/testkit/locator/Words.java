@@ -1,5 +1,6 @@
 package dev.jbaby.wicket.testkit.locator;
 
+import java.lang.invoke.MethodType;
 import java.util.regex.Pattern;
 import org.apache.wicket.util.string.Strings;
 
@@ -12,9 +13,20 @@ public final class Words {
     /// Any run of whitespace, non-breaking spaces included.
     private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
-    private static final Pattern TAG = Pattern.compile("<[^>]*>");
+    /// Require a tag name immediately after the opening bracket. A quoted attribute can
+    /// contain a closing bracket, and comparisons such as "Age < 18 or > 65" are text.
+    private static final Pattern TAG = Pattern.compile(
+        "</?[A-Za-z][\\w:.-]*(?:\\s+[\\w:.-]+(?:\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>]+))?)*+\\s*/?>");
 
     private Words() {
+    }
+
+    /// The class that can match a model object or choice of the given type.
+    ///
+    /// @param type the type supplied with a predicate
+    /// @return the wrapper class for a primitive, otherwise the class itself
+    public static Class<?> boxed(Class<?> type) {
+        return type.isPrimitive() ? MethodType.methodType(type).wrap().returnType() : type;
     }
 
     /// The noun with `a` in front, or `an` before a vowel letter.

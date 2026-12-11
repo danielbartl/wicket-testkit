@@ -12,9 +12,15 @@ import dev.jbaby.wicket.testkit.fixtures.MembershipPage.Role;
 import dev.jbaby.wicket.testkit.fixtures.OrderFormPage;
 import dev.jbaby.wicket.testkit.fixtures.ShippingPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
+import org.apache.wicket.ajax.AjaxEventBehavior;
+import org.apache.wicket.ajax.form.AjaxFormComponentUpdatingBehavior;
 import org.apache.wicket.ajax.markup.html.form.AjaxButton;
 import org.apache.wicket.ajax.markup.html.form.AjaxSubmitLink;
 import org.apache.wicket.markup.html.form.Button;
@@ -25,6 +31,9 @@ import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.form.ListMultipleChoice;
 import org.apache.wicket.markup.html.form.RadioGroup;
 import org.apache.wicket.markup.html.form.TextField;
+import org.apache.wicket.model.Model;
+import org.apache.wicket.model.util.ListModel;
+import org.apache.wicket.util.string.StringValue;
 import org.apache.wicket.util.tester.WicketTester;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -77,8 +86,93 @@ class FormHelperTests {
         return (Collection<Object>) kit.one(field).getModelObject();
     }
 
+    /// Copy the pending values so a rejected action can be checked without sending a request.
+    Map<String, List<StringValue>> pendingInputs() {
+        var parameters = tester.getRequest().getPostParameters();
+        var inputs = new HashMap<String, List<StringValue>>();
+        for (var name : parameters.getParameterNames()) {
+            inputs.put(name, List.copyOf(parameters.getParameterValues(name)));
+        }
+        return inputs;
+    }
+
     /// An order of another package, with the same simple name as the fixtures' `Order`.
     record Order(int id) implements java.io.Serializable {
+    }
+
+    /// Two numeric choice fields whose third option is disabled by the component.
+    void renderNumericChoices() {
+        var page = new OrderFormPage();
+        var choices = List.of(1, 2, 3);
+        page.get("order:quantity").replaceWith(new DropDownChoice<>("quantity", Model.of(1), choices) {
+            @Override
+            protected boolean isDisabled(Integer choice, int index, String selected) {
+                return choice == 3 && index == 2 && "0".equals(selected);
+            }
+        });
+        page.get("order:extras").replaceWith(new CheckBoxMultipleChoice<Integer>("extras",
+                new ListModel<>(new ArrayList<>()), choices) {
+            @Override
+            protected boolean isDisabled(Integer choice, int index, String selected) {
+                return choice == 3;
+            }
+        });
+        tester.startPage(page);
+    }
+
+    static Stream<Arguments> disabledChoices() {
+        return Stream.of(
+            call("choose", form -> form.choose(quantity, 3)),
+            call("choose by predicate", form -> form.choose("quantity", Integer.class, n -> n == 3, "is three")),
+            call("chooseMultiple", form -> form.chooseMultiple("extras", 1, 3)),
+            call("chooseMultiple by predicate",
+                form -> form.chooseMultiple(extras, Integer.class, n -> n % 2 == 1, "is odd")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("disabledChoices")
+    @DisplayName("R4.37 a disabled option is rejected before the selection changes")
+    void givenDisabledOptions_whenChoosingOne_thenThePreviousSelectionSurvives(Consumer<FormHelper> select) {
+        // given
+        renderNumericChoices();
+        var form = kit.form(order).choose(quantity, 2).chooseMultiple(extras, 2);
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> select.accept(form));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageEndingWith("): the choice 3 is disabled");
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("R4.38 choose accepts a primitive type for a predicate on its wrapper type")
+    void givenIntegerChoices_whenChoosingWithAnIntPredicate_thenTheMatchingIntegerIsSubmitted() {
+        // given
+        renderNumericChoices();
+        var form = kit.form("order");
+
+        // when
+        form.choose("quantity", int.class, n -> n == 2, "is two").submit();
+
+        // then
+        tester.assertModelValue("order:quantity", 2);
+    }
+
+    @Test
+    @DisplayName("R4.38 chooseMultiple accepts a primitive type for a predicate on its wrapper type")
+    void givenIntegerChoices_whenChoosingSeveralWithAnIntPredicate_thenAllMatchingIntegersAreSubmitted() {
+        // given
+        renderNumericChoices();
+        var form = kit.form("order");
+
+        // when
+        form.chooseMultiple("extras", int.class, n -> n < 3, "is below three").submit();
+
+        // then
+        assertThat(selected(extras)).containsExactlyInAnyOrder(1, 2);
     }
 
     @Test
@@ -98,10 +192,11 @@ class FormHelperTests {
     @DisplayName("R4.2 the form helper locates fields among the form's descendants only")
     void givenAFieldOfAnotherForm_whenSettingIt_thenItIsNotFound() {
         // given
+        var form = kit.form(order);
         var query = locate(TextField.class).withId("query");
 
         // when
-        var failure = catchThrowable(() -> kit.form(order).set(query, "Globex"));
+        var failure = catchThrowable(() -> form.set(query, "Globex"));
 
         // then
         assertThat(failure)
@@ -114,10 +209,10 @@ class FormHelperTests {
     @DisplayName("R4.2 the form helper locates fields at any depth inside the form")
     void givenAFieldInsideAContainerOfTheForm_whenChoosingFromIt_thenItIsSubmitted() {
         // given
-        var nestedCountry = country;
+        var form = kit.form(order);
 
         // when
-        kit.form(order).choose(nestedCountry, "Switzerland").submit();
+        form.choose(country, "Switzerland").submit();
 
         // then
         tester.assertLabel("result", "ACME from Switzerland via form");
@@ -163,6 +258,23 @@ class FormHelperTests {
     }
 
     @Test
+    @DisplayName("R4.35 submit rejects a field locator without overwriting its input")
+    void givenACustomerSet_whenSubmittingThroughTheField_thenTheInputSurvivesTheFailure() {
+        // given
+        var form = kit.form(order).set(customer, "Globex");
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> form.submit(customer));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a TextField with id \"customer\" (at order:customer): the component does not submit a form");
+        tester.assertLabel("result", "not submitted");
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
     @DisplayName("R4.7 an AjaxButton submits the form through Ajax with the values set so far")
     void givenACustomerSet_whenSubmittingThroughAnAjaxButton_thenTheResultIsSentByAjax() {
         // given
@@ -194,10 +306,11 @@ class FormHelperTests {
     @DisplayName("R4.8 submit with a button fails on a button that is not enabled in hierarchy")
     void givenAButtonInADisabledContainer_whenSubmittingThroughIt_thenItFailsAndNothingIsSubmitted() {
         // given
+        var form = kit.form(order);
         var restore = locate(Button.class).withId("restore");
 
         // when
-        var failure = catchThrowable(() -> kit.form(order).submit(restore));
+        var failure = catchThrowable(() -> form.submit(restore));
 
         // then
         assertThat(failure)
@@ -227,10 +340,10 @@ class FormHelperTests {
     @DisplayName("R4.8 set, choose, chooseMultiple, check and uncheck fail on a field that is not enabled in hierarchy")
     void givenAFieldInADisabledContainer_whenFillingItIn_thenTheFailureSaysItIsNotEnabled(Consumer<FormHelper> call) {
         // given
-        var onDisabledField = call;
+        var form = kit.form(order);
 
         // when
-        var failure = catchThrowable(() -> onDisabledField.accept(kit.form(order)));
+        var failure = catchThrowable(() -> call.accept(form));
 
         // then
         assertThat(failure)
@@ -249,6 +362,96 @@ class FormHelperTests {
 
         // then
         tester.assertLabel("result", "Globex from Austria via form");
+    }
+
+    @Test
+    @DisplayName("R4.9 wrappers of one tester share the helper for the same form")
+    void givenTwoWrappers_whenOpeningTheSameForm_thenTheyReturnTheSameHelper() {
+        // given
+        var first = kit.form(order);
+        var other = WicketTestkit.of(tester);
+
+        // when
+        var second = other.form("order");
+
+        // then
+        assertThat(second).isSameAs(first);
+    }
+
+    @Test
+    @DisplayName("R4.9 page objects wrapping one tester share the pending form input")
+    void givenInputSetThroughOneWrapper_whenSubmittingThroughAnother_thenTheInputIsPreserved() {
+        // given
+        kit.form(order).set(customer, "Globex");
+        var other = WicketTestkit.of(tester);
+
+        // when
+        other.form("order").submit();
+
+        // then
+        tester.assertLabel("result", "Globex from Austria via form");
+    }
+
+    /// The search field shares its input name with a field or submit link in the order form.
+    void renderFormsSharingInput(String inputName) {
+        var page = new OrderFormPage();
+        page.get("search:query").replaceWith(new TextField<>("query", Model.of("Bob")) {
+            @Override
+            public String getInputName() {
+                return inputName;
+            }
+        });
+        tester.startPage(page);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"customer", "send"})
+    @DisplayName("R4.34 a second form with the same input name fails before it can change the pending input")
+    void givenFormsSharingAnInputName_whenStartingTheSecond_thenTheFirstKeepsItsInput(String inputName) {
+        // given
+        renderFormsSharingInput(inputName);
+        kit.form("order").set("customer", "Alice");
+        var previous = pendingInputs();
+        var other = WicketTestkit.of(tester);
+
+        // when
+        var failure = catchThrowable(() -> other.form("search"));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageStartingWith("a Form with id \"search\" (at search): ")
+            .hasMessageContaining(inputName).hasMessageContaining("order");
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"customer", "send"})
+    @DisplayName("R4.34 another form can use the same input name on the next request")
+    void givenTheFirstFormWasSubmitted_whenSubmittingTheSecond_thenItUsesItsOwnInput(String inputName) {
+        // given
+        renderFormsSharingInput(inputName);
+        kit.form("order").set("customer", "Alice").submit();
+
+        // when
+        kit.form("search").set("query", "Carol").submit();
+
+        // then
+        tester.assertLabel("result", "Alice from Austria via form");
+        tester.assertModelValue("search:query", "Carol");
+    }
+
+    @Test
+    @DisplayName("R4.34 forms with different input names can share a request")
+    void givenTwoFormsFilledWithDifferentInputs_whenSubmittingTheFirst_thenItKeepsItsInput() {
+        // given
+        var first = kit.form("order").set("customer", "Alice");
+        kit.form("search").set("query", "Bob");
+
+        // when
+        first.submit();
+
+        // then
+        tester.assertModelValue("order:customer", "Alice");
     }
 
     @Test
@@ -294,10 +497,10 @@ class FormHelperTests {
     void givenAFieldThatSubmitsOnChange_whenSelectingAChoice_thenTheFailureSuggestsFormTester(
             Consumer<FormHelper> call) {
         // given
-        var selection = call;
+        var form = kit.form(order);
 
         // when
-        var failure = catchThrowable(() -> selection.accept(kit.form(order)));
+        var failure = catchThrowable(() -> call.accept(form));
 
         // then
         assertThat(failure)
@@ -322,13 +525,57 @@ class FormHelperTests {
     }
 
     @Test
+    @DisplayName("R4.36 the form helper refuses multiple behaviors before any consumes the input")
+    void givenTwoChangeBehaviors_whenFiringChange_thenNoRequestIsSent() {
+        // given
+        var page = new OrderFormPage();
+        page.get("order:customer").add(AjaxEventBehavior.onEvent("change", target -> {}),
+            AjaxFormComponentUpdatingBehavior.onUpdate("change", target -> {}));
+        tester.startPage(page);
+        var form = kit.form(order).set(customer, "Globex");
+        var request = tester.getRequest();
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> form.ajax("customer", "change"));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageStartingWith("a TextField with id \"customer\" (at order:customer): ")
+            .hasMessageContaining("2 Ajax behaviors").hasMessageContaining("change");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("R4.36 an ambiguous Ajax submit fails before marking the button")
+    void givenAnAjaxButtonWithAnotherClickBehavior_whenSubmitting_thenTheButtonIsNotMarked() {
+        // given
+        var page = new OrderFormPage();
+        page.get("order:saveAjax").add(AjaxEventBehavior.onEvent("click", target -> {}));
+        tester.startPage(page);
+        var form = kit.form(order).set(customer, "Globex");
+        var request = tester.getRequest();
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> form.submit("saveAjax"));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("2 Ajax behaviors").hasMessageContaining("click");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
     @DisplayName("R4.13 formTester returns the FormTester with the values set so far")
     void givenACustomerSetThroughTheHelper_whenSubmittingThroughItsFormTester_thenTheCustomerIsSubmitted() {
         // given
-        var formTester = kit.form(order).set(customer, "Globex").formTester();
+        var form = kit.form(order).set(customer, "Globex");
 
         // when
-        formTester.submit();
+        form.formTester().submit();
 
         // then
         tester.assertLabel("result", "Globex from Austria via form");
@@ -364,10 +611,10 @@ class FormHelperTests {
     @DisplayName("R4.15 choose fails on a choice the field doesn't have, and lists the choices it has")
     void givenACountryTheFieldDoesNotHave_whenChoosingIt_thenTheFailureListsTheCountriesItHas() {
         // given
-        var france = "France";
+        var form = kit.form(order);
 
         // when
-        var failure = catchThrowable(() -> kit.form(order).choose(country, france));
+        var failure = catchThrowable(() -> form.choose(country, "France"));
 
         // then
         assertThat(failure)
@@ -392,10 +639,10 @@ class FormHelperTests {
     void givenAChoiceTheFieldDoesNotHave_whenChoosingIt_thenTheFailureListsTheChoices(Consumer<FormHelper> call,
             String expectedEnding) {
         // given
-        var unknownChoice = call;
+        var form = kit.form(order);
 
         // when
-        var failure = catchThrowable(() -> unknownChoice.accept(kit.form(order)));
+        var failure = catchThrowable(() -> call.accept(form));
 
         // then
         assertThat(failure).isExactlyInstanceOf(AssertionError.class).hasMessageEndingWith(expectedEnding);
@@ -457,10 +704,11 @@ class FormHelperTests {
     @DisplayName("R4.20 when no choice is of the given choice's class, the message names the classes")
     void givenIntegerQuantities_whenChoosingALong_thenTheFailureNamesBothClasses() {
         // given
+        var form = kit.form(order);
         var twelveAsLong = 12L;
 
         // when
-        var failure = catchThrowable(() -> kit.form(order).choose(quantity, twelveAsLong));
+        var failure = catchThrowable(() -> form.choose(quantity, twelveAsLong));
 
         // then
         assertThat(failure)
@@ -473,11 +721,12 @@ class FormHelperTests {
     @DisplayName("R4.21 classes with the same simple name appear by their full names")
     void givenTwoOrderClassesOfDifferentPackages_whenChoosingTheWrongOne_thenTheFailureNamesBothByFullName() {
         // given
+        var form = kit.form(order);
+        var reorder = locate(DropDownChoice.class).withId("reorder");
         var otherOrder = new Order(41);
 
         // when
-        var failure = catchThrowable(
-            () -> kit.form(order).choose(locate(DropDownChoice.class).withId("reorder"), otherOrder));
+        var failure = catchThrowable(() -> form.choose(reorder, otherOrder));
 
         // then
         assertThat(failure)
@@ -792,10 +1041,11 @@ class FormHelperTests {
     void givenACountryOfTheTestsOwn_whenChoosingIt_thenTheFailureSaysCountryMayNotImplementEquals() {
         // given
         tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
         var germany = new Country("DE");
 
         // when
-        var failure = catchThrowable(() -> kit.form("member").choose("country", germany));
+        var failure = catchThrowable(() -> form.choose("country", germany));
 
         // then
         assertThat(failure)
@@ -810,10 +1060,11 @@ class FormHelperTests {
     void givenARoleOfTheTestsOwn_whenChoosingItAmongTheRoles_thenTheFailureSaysRoleMayNotImplementEquals() {
         // given
         tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
         var admin = new Role("admin");
 
         // when
-        var failure = catchThrowable(() -> kit.form("member").chooseMultiple("roles", admin));
+        var failure = catchThrowable(() -> form.chooseMultiple("roles", admin));
 
         // then
         assertThat(failure)
@@ -1203,10 +1454,11 @@ class FormHelperTests {
     @DisplayName("R2.1 a form helper locator that matches no component fails with the locator's AssertionError")
     void givenNoSuchField_whenSettingIt_thenTheLocatorsFailureIsThrown() {
         // given
+        var form = kit.form(order);
         var missing = locate(TextField.class).withId("missing");
 
         // when
-        var failure = catchThrowable(() -> kit.form(order).set(missing, "Globex"));
+        var failure = catchThrowable(() -> form.set(missing, "Globex"));
 
         // then
         assertThat(failure)
@@ -1219,10 +1471,11 @@ class FormHelperTests {
     @DisplayName("R2.1 a form helper locator that matches several components fails with the locator's AssertionError")
     void givenFourButtons_whenSubmittingThroughAnyButton_thenTheLocatorsFailureIsThrown() {
         // given
+        var form = kit.form(order);
         var anyButton = locate(Button.class);
 
         // when
-        var failure = catchThrowable(() -> kit.form(order).submit(anyButton));
+        var failure = catchThrowable(() -> form.submit(anyButton));
 
         // then
         assertThat(failure)
@@ -1267,10 +1520,10 @@ class FormHelperTests {
     @DisplayName("R7.3 the form helper's methods fail on an invisible field or button with a message that says so")
     void givenAFieldInAHiddenContainer_whenFillingItIn_thenTheFailureSaysItIsNotVisible(Consumer<FormHelper> call) {
         // given
-        var onHiddenField = call;
+        var form = kit.form(order);
 
         // when
-        var failure = catchThrowable(() -> onHiddenField.accept(kit.form(order)));
+        var failure = catchThrowable(() -> call.accept(form));
 
         // then
         assertThat(failure)

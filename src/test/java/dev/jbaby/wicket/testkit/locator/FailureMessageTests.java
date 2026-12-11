@@ -26,6 +26,7 @@ import org.apache.wicket.markup.html.link.Link;
 import org.apache.wicket.markup.html.list.ListView;
 import org.apache.wicket.markup.repeater.data.DataView;
 import org.apache.wicket.model.IModel;
+import org.apache.wicket.model.Model;
 import org.apache.wicket.util.tester.WicketTester;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -148,16 +149,16 @@ class FailureMessageTests {
         // given
         var everyComponent = locate(Component.class);
         var paths = everyComponent.all(page).stream().map(Component::getPageRelativePath).toList();
+        var firstTen = paths.subList(0, 10).stream().map(path -> "  - " + path).toList();
 
         // when
         var failure = catchThrowable(() -> everyComponent.one(page));
+        var lines = failure.getMessage().lines().toList();
 
         // then
-        var lines = failure.getMessage().lines().toList();
         assertThat(lines.get(0))
             .isEqualTo("Expected exactly one match for a Component in ShopPage, but found " + paths.size() + ":");
-        assertThat(lines.subList(1, 11))
-            .containsExactlyElementsOf(paths.subList(0, 10).stream().map(path -> "  - " + path).toList());
+        assertThat(lines.subList(1, 11)).containsExactlyElementsOf(firstTen);
         assertThat(lines.subList(11, lines.size())).containsExactly("  - and " + (paths.size() - 10) + " more");
     }
 
@@ -244,11 +245,11 @@ class FailureMessageTests {
     @DisplayName("R7.5 a near miss of withLabel names the label the component has")
     void givenAFieldWithAnotherLabel_whenLocatingItByLabel_thenTheNearMissNamesItsLabel() {
         // given
-        tester.startPage(OrderFormPage.class);
+        var formPage = tester.startPage(OrderFormPage.class);
         var client = locate(TextField.class).withId("customer").withLabel("Client");
 
         // when
-        var failure = catchThrowable(() -> client.one(tester.getLastRenderedPage()));
+        var failure = catchThrowable(() -> client.one(formPage));
 
         // then
         assertThat(failure.getMessage()).endsWith("\n  - order:customer (has label \"Customer\")");
@@ -258,11 +259,11 @@ class FailureMessageTests {
     @DisplayName("R7.5 a near miss of withLabel names a label from <wicket:label> as well")
     void givenAFieldLabelledInTheMarkup_whenLocatingItByAnotherLabel_thenTheNearMissNamesItsLabel() {
         // given
-        tester.startPage(OrderFormPage.class);
+        var formPage = tester.startPage(OrderFormPage.class);
         var query = locate(TextField.class).withId("query").withLabel("Query");
 
         // when
-        var failure = catchThrowable(() -> query.one(tester.getLastRenderedPage()));
+        var failure = catchThrowable(() -> query.one(formPage));
 
         // then
         assertThat(failure.getMessage()).endsWith("\n  - search:query (has label \"Search term\")");
@@ -272,11 +273,11 @@ class FailureMessageTests {
     @DisplayName("R7.5 a near miss of withLabel says that the component has no label")
     void givenAFieldWithoutLabel_whenLocatingItByLabel_thenTheNearMissSaysItHasNone() {
         // given
-        tester.startPage(OrderFormPage.class);
+        var formPage = tester.startPage(OrderFormPage.class);
         var note = locate(TextField.class).withId("note").withLabel("Note");
 
         // when
-        var failure = catchThrowable(() -> note.one(tester.getLastRenderedPage()));
+        var failure = catchThrowable(() -> note.one(formPage));
 
         // then
         assertThat(failure.getMessage()).endsWith("\n  - order:archived:note (has no label)");
@@ -621,6 +622,53 @@ class FailureMessageTests {
     }
 
     @Test
+    @DisplayName("R7.12 distinct rows with equal elements get no inRowOf hint")
+    void givenTwoEqualOrders_whenLocatingOneNumber_thenThereIsNoInRowOfHint() {
+        // given
+        page.get("orders:1").setDefaultModel(Model.of(new Order(41, "ACME")));
+        var number = locate(Label.class).withId("number");
+
+        // when
+        var failure = catchThrowable(() -> number.one(page));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("but found 3").message().doesNotContain(".inRowOf(");
+    }
+
+    @Test
+    @DisplayName("R7.12 a row without an element cannot be picked by inRowOf")
+    void givenAnOrderRowWithoutAnElement_whenLocatingOneNumber_thenThereIsNoInRowOfHint() {
+        // given
+        page.get("orders:1").setDefaultModel(Model.of((Order) null));
+        var number = locate(Label.class).withId("number");
+
+        // when
+        var failure = catchThrowable(() -> number.one(page));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("but found 3").message().doesNotContain(".inRowOf(");
+    }
+
+    @Test
+    @DisplayName("R7.13 an unreadable row model leaves out the inRowOf hint")
+    void givenAnOrderThatCannotBeRead_whenLocatingOneNumber_thenThereIsNoInRowOfHint() {
+        // given
+        page.get("orders:1").setDefaultModel((IModel<Order>) () -> {
+            throw new IllegalStateException("no session");
+        });
+        var number = locate(Label.class).withId("number");
+
+        // when
+        var failure = catchThrowable(() -> number.one(page));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("but found 3").message().doesNotContain(".inRowOf(");
+    }
+
+    @Test
     @DisplayName("R7.12 the matches are in the rows of two repeaters: there is no inRowOf hint")
     void givenCustomerLabelsInTheRowsOfAListViewAndADataView_whenLocatingOne_thenThereIsNoInRowOfHint() {
         // given
@@ -671,9 +719,10 @@ class FailureMessageTests {
                 throw new IllegalStateException("no session");
             }
         });
+        var labels = locate(Label.class);
 
         // when
-        var failure = catchThrowable(() -> locate(Label.class).one(root));
+        var failure = catchThrowable(() -> labels.one(root));
 
         // then
         assertThat(failure).hasMessage("""
