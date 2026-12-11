@@ -699,7 +699,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"country\" (at member:country): the component has no choice "
+            .hasMessage("a DropDownChoice with id \"country\" (at member:country): the component has no choice "
                 + "that is a Country that has code FR; its choices are Country[AT], Country[DE], Country[DK]");
     }
 
@@ -717,7 +717,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"country\" (at member:country): the component has 2 choices "
+            .hasMessage("a DropDownChoice with id \"country\" (at member:country): the component has 2 choices "
                 + "that are a Country that has a code starting with D: Country[DE], Country[DK]");
     }
 
@@ -783,7 +783,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"roles\" (at member:roles): the component has no choice "
+            .hasMessage("a CheckBoxMultipleChoice with id \"roles\" (at member:roles): the component has no choice "
                 + "that is a Role that is the owner; its choices are Role[admin], Role[editor], Role[viewer]");
     }
 
@@ -800,7 +800,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"country\" (at member:country): the component has no choice "
+            .hasMessage("a DropDownChoice with id \"country\" (at member:country): the component has no choice "
                 + "Country[DE]; its choices are Country[AT], Country[DE], Country[DK]; one of them shows the same "
                 + "but isn't equal, so Country may not implement equals; choose by a predicate instead");
     }
@@ -908,7 +908,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"speed\" (at shipping:speed): the component has no choice "
+            .hasMessage("a RadioGroup with id \"speed\" (at shipping:speed): the component has no choice "
                 + "\"wrapped\"; its choices are \"drone\", \"standard\", \"express\", \"night\"");
     }
 
@@ -967,7 +967,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"speed\" (at shipping:speed): "
+            .hasMessage("a RadioGroup with id \"speed\" (at shipping:speed): "
                 + "the choice \"drone\" (at shipping:speed:drone) is not visible in hierarchy");
     }
 
@@ -984,7 +984,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"speed\" (at shipping:speed): "
+            .hasMessage("a RadioGroup with id \"speed\" (at shipping:speed): "
                 + "the choice \"night\" (at shipping:speed:night) is not enabled in hierarchy");
     }
 
@@ -1001,24 +1001,24 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a FormComponent with id \"extras\" (at shipping:extras): "
+            .hasMessage("a CheckGroup with id \"extras\" (at shipping:extras): "
                 + "the choice \"signature\" (at shipping:extras:signature) is not enabled in hierarchy");
     }
 
     static Stream<Arguments> callsOnFieldsWithoutChoices() {
         return Stream.of(
             call("choose on a TextField", form -> form.choose("note", "fragile"),
-                "a FormComponent with id \"note\" (at shipping:note): the component has no choices; "
+                "a TextField with id \"note\" (at shipping:note): the component has no choices; "
                     + "choose works on an AbstractChoice or a RadioGroup"),
             call("choose on a CheckGroup", form -> form.choose("extras", "tracking"),
-                "a FormComponent with id \"extras\" (at shipping:extras): the component has no choices; "
+                "a CheckGroup with id \"extras\" (at shipping:extras): the component has no choices; "
                     + "choose works on an AbstractChoice or a RadioGroup"),
             call("chooseMultiple on a RadioGroup", form -> form.chooseMultiple("speed", "express"),
-                "a FormComponent with id \"speed\" (at shipping:speed): the component has no choices; "
+                "a RadioGroup with id \"speed\" (at shipping:speed): the component has no choices; "
                     + "chooseMultiple works on a ListMultipleChoice or a CheckGroup"),
             call("chooseMultiple by predicate on a TextField",
                 form -> form.chooseMultiple("note", String.class, note -> true, "is any note"),
-                "a FormComponent with id \"note\" (at shipping:note): the component has no choices; "
+                "a TextField with id \"note\" (at shipping:note): the component has no choices; "
                     + "chooseMultiple works on a ListMultipleChoice or a CheckGroup"));
     }
 
@@ -1036,6 +1036,55 @@ class FormHelperTests {
 
         // then
         assertThat(failure).isExactlyInstanceOf(AssertionError.class).hasMessage(expectedMessage);
+    }
+
+    @Test
+    @DisplayName("R4.33 a failure of a field given by wicket:id names the field's class")
+    void givenACountryTheFieldDoesNotHave_whenChoosingItById_thenThePrefixNamesTheDropDownChoice() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        var failure = catchThrowable(() -> form.choose("country", "France"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessageStartingWith("a DropDownChoice with id \"country\" (at order:details:country): "
+                + "the component has no choice \"France\"");
+    }
+
+    @Test
+    @DisplayName("R4.33 a failure of a button given by wicket:id names the button's class")
+    void givenAButtonInADisabledContainer_whenSubmittingThroughItsId_thenThePrefixNamesTheButton() {
+        // given
+        var form = kit.form("order");
+
+        // when
+        var failure = catchThrowable(() -> form.submit("restore"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a Button with id \"restore\" (at order:archived:restore): "
+                + "the component is not enabled in hierarchy");
+    }
+
+    @Test
+    @DisplayName("R4.33 a form given by wicket:id of an anonymous class is named by its named superclass")
+    void givenAHelperOfAnAnonymousFormWhoseRequestIsOver_whenSettingAValue_thenThePrefixNamesItAsAForm() {
+        // given
+        var form = kit.form("order");
+        form.submit();
+
+        // when
+        var failure = catchThrowable(() -> form.set("customer", "Globex"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a Form with id \"order\" (at order): "
+                + "the tester has handled a request since this form helper was created; call form again");
     }
 
     @Test

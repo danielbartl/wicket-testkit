@@ -141,7 +141,10 @@ public final class WicketTestkit {
     /// @return a helper that locates fields and buttons inside that form
     /// @throws AssertionError if no form or several have the id, or as [#form(Locator)]
     public FormHelper form(String form) {
-        return form(Locator.locate(Form.class).withId(notNull(form, "form")));
+        var located = one(Locator.locate(Form.class).withId(notNull(form, "form")));
+        @SuppressWarnings("unchecked") // the named class of a Form is a Form: an anonymous class extends a named one
+        var type = (Class<? extends Form<?>>) Words.namedClass(located.getClass());
+        return form(Locator.locate(type).withId(form));
     }
 
     /// Asserts a label's text, as `WicketTester.assertLabel` does.

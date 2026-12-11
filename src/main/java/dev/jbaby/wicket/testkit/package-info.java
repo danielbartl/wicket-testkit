@@ -163,7 +163,7 @@
 ///   shall name them by their full names.
 /// - R4.22 — Where `form` or a form helper method is given a `wicket:id` instead of a locator,
 ///   it shall do what it does with the locator that the table below gives for that method,
-///   failure messages included.
+///   failure messages included, but with the prefix of R4.33.
 ///   _(why: inside a form, the method already says what kind of component it acts on, and the
 ///   form's few ids rarely repeat; the test then reads like the form)_
 ///
@@ -233,13 +233,13 @@
 /// ```
 ///
 /// ```
-/// a FormComponent with id "country" (at order:details:country): the component has 2 choices that are a Country that has a code starting with D: Country[DE], Country[DK]
+/// a DropDownChoice with id "country" (at order:details:country): the component has 2 choices that are a Country that has a code starting with D: Country[DE], Country[DK]
 /// ```
 ///
 /// And for a choice of the test's own, of a class that doesn't implement `equals`:
 ///
 /// ```
-/// a FormComponent with id "country" (at order:details:country): the component has no choice Country[DE]; its choices are Country[AT], Country[DE]; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead
+/// a DropDownChoice with id "country" (at order:details:country): the component has no choice Country[DE]; its choices are Country[AT], Country[DE]; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead
 /// ```
 ///
 /// - R4.29 — Where the located field of `choose` is a `RadioGroup`, the form helper shall select
@@ -267,6 +267,11 @@
 ///   `the component has no choices; chooseMultiple works on a ListMultipleChoice or a CheckGroup`.
 ///   _(why: `choose` and `chooseMultiple` take any form component, so that their `wicket:id`
 ///   forms find radio and check groups too)_
+/// - R4.33 — Where `form` or a form helper method is given a `wicket:id`, the prefix shall
+///   describe the located component as `<a or an> <class name> with id "<id>"`, by the located
+///   component's class, as the locator's R6.1 names classes.
+///   _(why: the locator for a `wicket:id` names the kind of component the method needs, such as
+///   a `FormComponent` for `choose`; the class that was found says which component it is)_
 ///
 /// Choosing from a radio group whose radios a `ListView` renders, one per shipping speed:
 ///

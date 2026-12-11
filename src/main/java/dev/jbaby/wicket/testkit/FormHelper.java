@@ -107,7 +107,8 @@ public final class FormHelper {
     /// @return this helper
     /// @throws AssertionError if no field or several have the id, or as [#set(Locator, String)]
     public FormHelper set(String field, String value) {
-        return set(locate(FormComponent.class).withId(notNull(field, "field")), value);
+        notNull(value, "value");
+        return set(byId(locate(FormComponent.class), field, "field"), value);
     }
 
     /// Selects a choice of a choice field: of a `DropDownChoice`, a `RadioChoice` or any other
@@ -155,7 +156,8 @@ public final class FormHelper {
     /// @throws AssertionError if no form component or several have the id, or as
     ///     [#choose(Locator, Object)]
     public FormHelper choose(String field, Object choice) {
-        return choose(locate(FormComponent.class).withId(notNull(field, "field")), choice);
+        notNull(choice, "choice");
+        return choose(byId(locate(FormComponent.class), field, "field"), choice);
     }
 
     /// Selects the one choice of a type that a predicate accepts, of a choice field as
@@ -214,7 +216,8 @@ public final class FormHelper {
     ///     [#choose(Locator, Class, Predicate, String)]
     /// @throws IllegalArgumentException if the description is blank
     public <C> FormHelper choose(String field, Class<C> type, Predicate<? super C> predicate, String description) {
-        return choose(locate(FormComponent.class).withId(notNull(field, "field")), type, predicate, description);
+        accepting(type, predicate, description);
+        return choose(byId(locate(FormComponent.class), field, "field"), type, predicate, description);
     }
 
     /// Replaces the selection of a multiple-choice field with exactly the given choices: of a
@@ -260,7 +263,8 @@ public final class FormHelper {
     /// @throws AssertionError if no form component or several have the id, or as
     ///     [#chooseMultiple(Locator, Object...)]
     public FormHelper chooseMultiple(String field, Object... choices) {
-        return chooseMultiple(locate(FormComponent.class).withId(notNull(field, "field")), choices);
+        Stream.of(notNull(choices, "choices")).forEach(choice -> notNull(choice, "choices"));
+        return chooseMultiple(byId(locate(FormComponent.class), field, "field"), choices);
     }
 
     /// Replaces the selection of a multiple-choice field, as [#chooseMultiple(Locator, Object...)]
@@ -315,8 +319,8 @@ public final class FormHelper {
     /// @throws IllegalArgumentException if the description is blank
     public <C> FormHelper chooseMultiple(String field, Class<C> type, Predicate<? super C> predicate,
             String description) {
-        return chooseMultiple(locate(FormComponent.class).withId(notNull(field, "field")), type, predicate,
-            description);
+        accepting(type, predicate, description);
+        return chooseMultiple(byId(locate(FormComponent.class), field, "field"), type, predicate, description);
     }
 
     /// Checks a check box, as `FormTester.setValue` does with `true`.
@@ -343,7 +347,7 @@ public final class FormHelper {
     /// @return this helper
     /// @throws AssertionError if no check box or several have the id, or as [#check(Locator)]
     public FormHelper check(String field) {
-        return check(locate(CheckBox.class).withId(notNull(field, "field")));
+        return check(byId(locate(CheckBox.class), field, "field"));
     }
 
     /// Unchecks a check box, as `FormTester.setValue` does with `false`.
@@ -370,7 +374,7 @@ public final class FormHelper {
     /// @return this helper
     /// @throws AssertionError if no check box or several have the id, or as [#uncheck(Locator)]
     public FormHelper uncheck(String field) {
-        return uncheck(locate(CheckBox.class).withId(notNull(field, "field")));
+        return uncheck(byId(locate(CheckBox.class), field, "field"));
     }
 
     private FormHelper setChecked(Locator<? extends CheckBox> field, boolean checked) {
@@ -415,7 +419,8 @@ public final class FormHelper {
     /// @throws AssertionError if no component or several have the id, or as
     ///     [#ajax(Locator, String)]
     public void ajax(String component, String event) {
-        ajax(locate(Component.class).withId(notNull(component, "component")), event);
+        notNull(event, "event");
+        ajax(byId(locate(Component.class), component, "component"), event);
     }
 
     /// Submits the form with the values set so far, as `FormTester.submit()` does.
@@ -457,8 +462,8 @@ public final class FormHelper {
     /// @param button the `wicket:id` of the button, inside this form
     /// @throws AssertionError if no button or several have the id, or as [#submit(Locator)]
     public void submit(String button) {
-        submit(locate(Component.class).withId(notNull(button, "button"))
-            .matching(component -> component instanceof IFormSubmittingComponent, "submits a form"));
+        submit(byId(locate(Component.class).matching(component -> component instanceof IFormSubmittingComponent,
+            "submits a form"), button, "button"));
     }
 
     /// Returns the `FormTester` behind this helper, with the values set so far, for what the
@@ -472,6 +477,18 @@ public final class FormHelper {
     public FormTester formTester() {
         requireCurrent();
         return formTester;
+    }
+
+    /// A locator for the one component inside the form with the id that the searched locator,
+    /// refined with that id, finds: by the class of that component, so that failure messages name
+    /// it (R4.33). If the searched locator doesn't find exactly one, its failure is thrown.
+    private <T extends Component> Locator<T> byId(Locator<T> searched, String id, String parameter) {
+        notNull(id, parameter);
+        requireCurrent();
+        var located = searched.withId(id).one(form);
+        @SuppressWarnings("unchecked") // the named class of a T is a T: an anonymous class extends a named one
+        var type = (Class<T>) Words.namedClass(located.getClass());
+        return locate(type).withId(id);
     }
 
     /// Whether the tester is still on the request this helper started with.
