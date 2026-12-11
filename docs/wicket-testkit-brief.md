@@ -38,7 +38,7 @@ ordersPage.rowOf(order).assertCustomer("ACME");
 
 ## Audience
 
-- Any Apache Wicket 10 project, with or without Spring.
+- Any Apache Wicket 11 project, with or without Spring. (Up to 0.2.0: Wicket 10 as well, see D1.)
 - fullstack4j projects, which will get it transitively through the test module of the dev.jbaby
   Wicket Spring Boot starter (a follow-up, not part of this project).
 
@@ -137,15 +137,14 @@ The format is specified and tested, so it stays stable.
 
 ## Technical baseline
 
-- **Wicket:** latest 10.x. Since Wicket 10, `WicketTester` and the other tester classes live in
-  their own artifact, `org.apache.wicket:wicket-tester`.
-- **Java:** compile with `--release 17` (Wicket 10's minimum) so every Wicket 10 project can use
-  it; build and test on JDK 25. See D1.
+- **Wicket:** latest 11.x (from 0.3.0; latest 10.x up to 0.2.0). Since Wicket 10, `WicketTester`
+  and the other tester classes live in their own artifact, `org.apache.wicket:wicket-tester`.
+- **Java:** compile with `--release 21` (Wicket 11's minimum); build and test on JDK 25. See D1.
 - **Build:** Maven with wrapper.
 - **The project's own tests:** JUnit Jupiter, AssertJ and ArchUnit, all test scope only. Tests
   render small test pages and panels (with markup in `src/test`) through a real `WicketTester`.
   Wicket itself is never mocked.
-- **CI:** GitHub Actions, JDK matrix 17, 21 and 25.
+- **CI:** GitHub Actions, JDK matrix 21 and 25.
 - **Module name:** `Automatic-Module-Name: dev.jbaby.wicket.testkit`.
 - **License:** Apache 2.0, see D2.
 - **Publishing:** Maven Central under the verified `dev.jbaby` namespace, the same way as the other
@@ -182,7 +181,7 @@ Settled on 2026-10-24.
 
 | | Decision | Outcome |
 |---|---|---|
-| D1 | Java baseline: `--release 17` for reach, or 25 like fullstack4j | **`--release 17`.** Checked: JDK 25's javadoc renders `///` Markdown comments with `--release 17`. Javadoc must therefore be built on JDK 23 or newer (the release build uses JDK 25). |
+| D1 | Java baseline: `--release 17` for reach, or 25 like fullstack4j | **`--release 17`.** Checked: JDK 25's javadoc renders `///` Markdown comments with `--release 17`. Javadoc must therefore be built on JDK 23 or newer (the release build uses JDK 25). **Revised on 2026-12-11 for 0.3.0: Wicket 11 only, with `--release 21`**, Wicket 11's own minimum; Wicket 10 projects stay on 0.2.0. Wicket 11's tester API is the same as 10.11's, so nothing new was gained there. |
 | D2 | License | **Apache 2.0**, like Wicket and the prior art |
 | D3 | Failure type: plain `AssertionError`, or opentest4j's `AssertionFailedError` (diff view in IDEs, one extra dependency) | **Plain `AssertionError`.** `AssertionFailedError` extends `AssertionError`, so switching later would not break callers. |
 | D4 | API names: `WicketTestkit.of`, `locate`, `one` / `all` / `existsIn`, `inRowOf` | **As proposed**, confirmed in the M1 review |

@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # JDK 25, not 17: the /// Markdown Javadoc needs JDK 23 or newer. The bytecode is --release 17 either way.
+      # JDK 25, not 21: the /// Markdown Javadoc needs JDK 23 or newer. The bytecode is --release 21 either way.
       - name: Set up JDK 25
         uses: actions/setup-java@v6
         with:

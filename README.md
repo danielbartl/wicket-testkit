@@ -320,7 +320,7 @@ Name the locators in a page object with `named`, and failures speak the domain's
 ## Building
 
 The Javadoc is written as `///` Markdown, which needs JDK 23 or newer to render. The project
-compiles with `--release 17` and builds on JDK 25:
+compiles with `--release 21`, as Wicket 11 does, and builds on JDK 25:
 
 ```sh
 ./mvnw verify
@@ -329,17 +329,6 @@ compiles with `--release 17` and builds on JDK 25:
 Each package's spec lives in its `package-info.java`, as EARS requirements with ids like `R2.3`.
 Every requirement has a test whose `@DisplayName` starts with its id, and `SpecTraceabilityTests`
 fails the build on any gap.
-
-The jar is built against Wicket 10, and Wicket 11 projects use that same jar. To check it on
-Wicket 11, run the tests against the installed jar with Wicket 11 on the classpath (JDK 21 or
-newer):
-
-```sh
-./mvnw install -DskipTests
-./mvnw -f compat/wicket-11 verify -Dtestkit.version=0.2.1-SNAPSHOT
-```
-
-CI runs both builds on every push.
 
 ## Credits
 
