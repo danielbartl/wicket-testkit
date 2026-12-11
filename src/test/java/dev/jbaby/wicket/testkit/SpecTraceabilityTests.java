@@ -40,31 +40,40 @@ class SpecTraceabilityTests {
     static final Pattern TESTED = Pattern.compile(
         "@(?:[\\w.]+\\.)?DisplayName\\(\\s*\"(R\\d+\\.\\d+)\\b");
 
+    /// One test per package with a spec or with tests naming ids.
     @TestFactory
-    Stream<DynamicTest> everyPackageMatchesItsSpec() {
+    Stream<DynamicTest> givenEachPackage_whenComparingItsSpecWithItsTests_thenTheyMatch() {
         var packages = new TreeSet<Path>();
         packages.addAll(packagesWithIds(MAIN, REQUIREMENT));
         packages.addAll(packagesWithIds(TEST, TESTED));
-        return packages.stream().map(pkg -> {
-            var name = String.join(".", StreamSupport.stream(pkg.spliterator(), false)
-                .map(Path::toString)
-                .toList());
-            return dynamicTest(name, () -> {
-                var declared = declaredIds(MAIN.resolve(pkg));
-                var required = new TreeSet<>(declared);
-                var tested = testedIds(TEST.resolve(pkg));
-                assertAll(
-                    () -> assertThat(without(required, tested))
-                        .as(name + ": requirements without a test")
-                        .isEmpty(),
-                    () -> assertThat(without(tested, required))
-                        .as(name + ": tests without a requirement")
-                        .isEmpty(),
-                    () -> assertThat(duplicates(declared))
-                        .as(name + ": requirements declared twice")
-                        .isEmpty());
-            });
-        });
+        return packages.stream().map(pkg -> dynamicTest(packageName(pkg), () -> {
+            // given
+            var spec = MAIN.resolve(pkg);
+            var tests = TEST.resolve(pkg);
+
+            // when
+            var declared = declaredIds(spec);
+            var required = new TreeSet<>(declared);
+            var tested = testedIds(tests);
+
+            // then
+            var name = packageName(pkg);
+            assertAll(
+                () -> assertThat(without(required, tested))
+                    .as(name + ": requirements without a test")
+                    .isEmpty(),
+                () -> assertThat(without(tested, required))
+                    .as(name + ": tests without a requirement")
+                    .isEmpty(),
+                () -> assertThat(duplicates(declared))
+                    .as(name + ": requirements declared twice")
+                    .isEmpty());
+        }));
+    }
+
+    /// The package's name, with dots.
+    static String packageName(Path pkg) {
+        return String.join(".", StreamSupport.stream(pkg.spliterator(), false).map(Path::toString).toList());
     }
 
     /// The packages, relative to `root`, with a file directly in them that contains an id.

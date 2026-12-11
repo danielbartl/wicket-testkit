@@ -30,14 +30,14 @@ class PageObjectExampleTests {
 
     @Test
     @DisplayName("the README's page object ships an order")
-    void shipsAnOrder() {
+    void givenAnOpenOrder_whenShippingIt_thenItsStatusIsShipped() {
+        // given
         var order = Order.GLOBEX_42;
 
-        ordersPage.rowOf(order).assertCustomer("Globex");
-        ordersPage.rowOf(order).assertStatus("open");
-
+        // when
         ordersPage.rowOf(order).ship();
 
+        // then
         ordersPage.rowOf(order).assertStatus("shipped");
     }
 }

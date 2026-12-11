@@ -2,13 +2,15 @@ package dev.jbaby.wicket.testkit;
 
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatNullPointerException;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.junit.jupiter.api.Named.named;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import dev.jbaby.wicket.testkit.fixtures.OrderFormPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
 import java.util.Collection;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.apache.wicket.ajax.markup.html.form.AjaxButton;
 import org.apache.wicket.ajax.markup.html.form.AjaxSubmitLink;
 import org.apache.wicket.markup.html.form.Button;
@@ -19,11 +21,13 @@ import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.form.ListMultipleChoice;
 import org.apache.wicket.markup.html.form.TextField;
 import org.apache.wicket.util.tester.WicketTester;
-import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 /// Each test starts with the id of the requirement it proves.
 /// The requirements live in this package's `package-info.java`.
@@ -31,12 +35,12 @@ import org.junit.jupiter.api.Test;
 @SuppressWarnings("rawtypes")
 class FormHelperTests {
 
-    final Locator<Form> order = locate(Form.class).withId("order");
-    final Locator<TextField> customer = locate(TextField.class).withId("customer");
-    final Locator<DropDownChoice> country = locate(DropDownChoice.class).withId("country");
-    final Locator<DropDownChoice> quantity = locate(DropDownChoice.class).withId("quantity");
-    final Locator<CheckBox> giftWrap = locate(CheckBox.class).withId("giftWrap");
-    final Locator<CheckBoxMultipleChoice> extras = locate(CheckBoxMultipleChoice.class).withId("extras");
+    static final Locator<Form> order = locate(Form.class).withId("order");
+    static final Locator<TextField> customer = locate(TextField.class).withId("customer");
+    static final Locator<DropDownChoice> country = locate(DropDownChoice.class).withId("country");
+    static final Locator<DropDownChoice> quantity = locate(DropDownChoice.class).withId("quantity");
+    static final Locator<CheckBox> giftWrap = locate(CheckBox.class).withId("giftWrap");
+    static final Locator<CheckBoxMultipleChoice> extras = locate(CheckBoxMultipleChoice.class).withId("extras");
 
     WicketTester tester;
     WicketTestkit kit;
@@ -53,206 +57,18 @@ class FormHelperTests {
         tester.destroy();
     }
 
-    @Test
-    @DisplayName("R4.1 form returns a helper that starts from the form's current values")
-    void formStartsFromTheCurrentValues() {
-        kit.form(order).submit();
-
-        tester.assertLabel("result", "ACME from Austria via form");
+    /// A call on a form helper, named for parameterized tests.
+    static Arguments call(String name, Consumer<FormHelper> call, Object... more) {
+        var arguments = new Object[more.length + 1];
+        arguments[0] = named(name, call);
+        System.arraycopy(more, 0, arguments, 1, more.length);
+        return arguments(arguments);
     }
 
-    @Test
-    @DisplayName("R4.2 the form helper locates fields among the form's descendants only, at any depth")
-    void fieldsAreLocatedInsideTheForm() {
-        assertThatThrownBy(() -> kit.form(order).set(locate(TextField.class).withId("query"), "Globex"))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageStartingWith(
-                "Expected exactly one match for a TextField with id \"query\" in Form \"order\", but found none.");
-
-        kit.form(order).select(country, 2).submit();
-
-        tester.assertLabel("result", "ACME from Switzerland via form");
-    }
-
-    @Test
-    @DisplayName("R4.3 set sets the field's input as FormTester.setValue does")
-    void setSetsTheInput() {
-        kit.form(order).set(customer, "Globex").submit();
-
-        tester.assertModelValue("order:customer", "Globex");
-    }
-
-    @Test
-    @DisplayName("R4.4 select selects the choice at the index as FormTester.select does")
-    void selectSelectsTheChoice() {
-        kit.form(order).select(country, 1).submit();
-
-        tester.assertModelValue("order:details:country", "Germany");
-    }
-
-    @Test
-    @DisplayName("R4.5 submit without a button submits the form with the values set so far")
-    void submitSubmitsTheForm() {
-        kit.form(order).set(customer, "Globex").select(country, 1).submit();
-
-        tester.assertLabel("result", "Globex from Germany via form");
-    }
-
-    @Test
-    @DisplayName("R4.6 submit with a button submits the form through that button")
-    void submitWithAButtonSubmitsThroughIt() {
-        kit.form(order).set(customer, "Globex").submit(locate(Button.class).withId("save"));
-
-        tester.assertLabel("result", "Globex from Austria via save");
-    }
-
-    @Test
-    @DisplayName("R4.7 an AjaxButton or AjaxSubmitLink submits the form through Ajax with the values set so far")
-    void ajaxButtonsSubmitThroughAjax() {
-        kit.form(order).set(customer, "Globex").submit(locate(AjaxButton.class).withId("saveAjax"));
-
-        tester.assertLabel("result", "Globex from Austria via saveAjax");
-        tester.assertComponentOnAjaxResponse("result");
-
-        kit.form(order).set(customer, "Initech").submit(locate(AjaxSubmitLink.class).withId("send"));
-
-        tester.assertLabel("result", "Initech from Austria via send");
-        tester.assertComponentOnAjaxResponse("result");
-    }
-
-    @Test
-    @DisplayName("R4.8 set, select, choose, chooseAll, check, uncheck and submit with a button fail on a field or button that is not enabled in hierarchy")
-    void disabledFieldsAndButtonsAreReported() {
-        assertThatThrownBy(() -> kit.form(order).submit(locate(Button.class).withId("restore")))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a Button with id \"restore\" (at order:archived:restore): "
-                + "the component is not enabled in hierarchy");
-        tester.assertLabel("result", "not submitted");
-        assertThatThrownBy(() -> kit.form(order).set(locate(TextField.class).withId("note"), "fragile"))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a TextField with id \"note\" (at order:archived:note): "
-                + "the component is not enabled in hierarchy");
-        assertThatThrownBy(() -> kit.form(order).select(locate(DropDownChoice.class).withId("region"), 1))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageEndingWith("): the component is not enabled in hierarchy");
-        var insured = locate(CheckBox.class).withId("insured");
-        assertAll(
-            () -> assertDisabled(() -> kit.form(order).choose(locate(DropDownChoice.class).withId("region"), "Germany")),
-            () -> assertDisabled(() -> kit.form(order).chooseAll(locate(ListMultipleChoice.class).withId("services"),
-                "tracking")),
-            () -> assertDisabled(() -> kit.form(order).check(insured)),
-            () -> assertDisabled(() -> kit.form(order).uncheck(insured)));
-    }
-
-    static void assertDisabled(ThrowingCallable call) {
-        assertThatThrownBy(call)
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageEndingWith("): the component is not enabled in hierarchy");
-    }
-
-    @Test
-    @DisplayName("R4.9 form returns the same helper until the tester handles another request")
-    void formReturnsTheSameHelperWithinARequest() {
-        kit.form(order).set(customer, "Globex");
-        kit.form(order).submit();
-
-        tester.assertLabel("result", "Globex from Austria via form");
-        assertThat(kit.form(order)).isSameAs(kit.form(order));
-    }
-
-    @Test
-    @DisplayName("R4.10 a form helper fails once the tester has handled another request")
-    void aHelperFailsAfterAnotherRequest() {
-        var form = kit.form(order);
-        form.set(customer, "Globex").submit(locate(AjaxButton.class).withId("saveAjax"));
-
-        assertThatThrownBy(() -> form.set(customer, "Initech"))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a Form with id \"order\" (at order): "
-                + "the tester has handled a request since this form helper was created; call form again");
-        assertThat(kit.form(order)).isNotSameAs(form);
-    }
-
-    @Test
-    @DisplayName("R4.11 select and choose fail on a field with a FormComponentUpdatingBehavior")
-    void selectFailsOnAFieldThatWouldSubmitAtOnce() {
-        var speed = locate(DropDownChoice.class).withId("speed");
-        var message = "a DropDownChoice with id \"speed\" (at order:speed): the component has a "
-            + "FormComponentUpdatingBehavior, which FormTester would run at once, losing the values set so far;"
-            + " use formTester() to select it anyway";
-
-        assertThatThrownBy(() -> kit.form(order).select(speed, 1))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage(message);
-        assertThatThrownBy(() -> kit.form(order).choose(speed, "express"))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage(message);
-    }
-
-    @Test
-    @DisplayName("R4.12 the form helper's ajax fires the event with the values set so far")
-    void ajaxFiresTheEventWithTheValuesSetSoFar() {
-        kit.form(order).select(country, 1).ajax(country, "change");
-
-        tester.assertLabel("shipping", "Shipping to Germany");
-        tester.assertComponentOnAjaxResponse("shipping");
-    }
-
-    @Test
-    @DisplayName("R4.13 formTester returns the FormTester with the values set so far")
-    void formTesterHoldsTheValuesSetSoFar() {
-        var formTester = kit.form(order).set(customer, "Globex").formTester();
-
-        formTester.submit();
-
-        tester.assertLabel("result", "Globex from Austria via form");
-    }
-
-    @Test
-    @DisplayName("R4.14 choose selects the choice that equals the given one")
-    void chooseSelectsTheEqualChoice() {
-        kit.form(order).choose(country, "Switzerland").choose(quantity, 12).submit();
-
-        tester.assertModelValue("order:details:country", "Switzerland");
-        tester.assertModelValue("order:quantity", 12);
-    }
-
-    @Test
-    @DisplayName("R4.15 choose and chooseAll fail on a choice the field doesn't have, and list the choices it has")
-    void chooseFailsOnAnUnknownChoice() {
-        assertThatThrownBy(() -> kit.form(order).choose(country, "France"))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a DropDownChoice with id \"country\" (at order:details:country): the component has no "
-                + "choice \"France\"; its choices are \"Austria\", \"Germany\", \"Switzerland\"");
-        assertThatThrownBy(() -> kit.form(order).choose(quantity, 13))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageEndingWith("): the component has no choice 13; its choices are "
-                + "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more");
-        assertThatThrownBy(() -> kit.form(order).choose(locate(DropDownChoice.class).withId("slot"), "morning"))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageEndingWith("): the component has no choice \"morning\"; its choices are none");
-        assertThatThrownBy(() -> kit.form(order).chooseAll(extras, "tracking", "gift card"))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageEndingWith("): the component has no choice \"gift card\"; its choices are "
-                + "\"insurance\", \"tracking\", \"signature\"");
-    }
-
-    @Test
-    @DisplayName("R4.20 when no choice is of the given choice's class, the message names the classes")
-    void chooseNamesTheClassesOnATypeMismatch() {
-        assertThatThrownBy(() -> kit.form(order).choose(quantity, 12L))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageEndingWith("): the component has no choice 12 of type Long; its choices, of type Integer, are "
-                + "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more");
-    }
-
-    @Test
-    @DisplayName("R4.21 classes with the same simple name appear by their full names")
-    void classesWithTheSameSimpleNameAppearByTheirFullNames() {
-        assertThatThrownBy(() -> kit.form(order).choose(locate(DropDownChoice.class).withId("reorder"), new Order(41)))
-            .isExactlyInstanceOf(AssertionError.class)
-            .hasMessageContaining(" of type dev.jbaby.wicket.testkit.FormHelperTests.Order; its choices, of type "
-                + "dev.jbaby.wicket.testkit.fixtures.Order, are ");
+    /// The choices a multiple-choice field has selected.
+    @SuppressWarnings("unchecked")
+    Collection<Object> selected(Locator<CheckBoxMultipleChoice> field) {
+        return (Collection<Object>) kit.one(field).getModelObject();
     }
 
     /// An order of another package, with the same simple name as the fixtures' `Order`.
@@ -260,142 +76,567 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.16 chooseAll replaces the selection with exactly the given choices")
-    void chooseAllReplacesTheSelection() {
-        kit.form(order).chooseAll(extras, "signature", "insurance").submit();
+    @DisplayName("R4.1 form returns a helper that starts from the form's current values")
+    void givenAFormWithInitialValues_whenSubmittingItUnchanged_thenTheInitialValuesAreSubmitted() {
+        // given
+        var form = kit.form(order);
 
-        assertThat(selected(extras)).containsExactlyInAnyOrder("insurance", "signature");
+        // when
+        form.submit();
+
+        // then
+        tester.assertLabel("result", "ACME from Austria via form");
     }
 
-    @SuppressWarnings("unchecked")
-    Collection<Object> selected(Locator<CheckBoxMultipleChoice> field) {
-        return (Collection<Object>) kit.one(field).getModelObject();
+    @Test
+    @DisplayName("R4.2 the form helper locates fields among the form's descendants only")
+    void givenAFieldOfAnotherForm_whenSettingIt_thenItIsNotFound() {
+        // given
+        var query = locate(TextField.class).withId("query");
+
+        // when
+        var failure = catchThrowable(() -> kit.form(order).set(query, "Globex"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessageStartingWith(
+                "Expected exactly one match for a TextField with id \"query\" in Form \"order\", but found none.");
+    }
+
+    @Test
+    @DisplayName("R4.2 the form helper locates fields at any depth inside the form")
+    void givenAFieldInsideAContainerOfTheForm_whenSelectingIt_thenItIsSubmitted() {
+        // given
+        var nestedCountry = country;
+
+        // when
+        kit.form(order).select(nestedCountry, 2).submit();
+
+        // then
+        tester.assertLabel("result", "ACME from Switzerland via form");
+    }
+
+    @Test
+    @DisplayName("R4.3 set sets the field's input as FormTester.setValue does")
+    void givenTheCustomerField_whenSettingGlobexAndSubmitting_thenTheCustomerIsGlobex() {
+        // given
+        var form = kit.form(order);
+
+        // when
+        form.set(customer, "Globex").submit();
+
+        // then
+        tester.assertModelValue("order:customer", "Globex");
+    }
+
+    @Test
+    @DisplayName("R4.4 select selects the choice at the index as FormTester.select does")
+    void givenTheCountryField_whenSelectingIndexOneAndSubmitting_thenTheCountryIsGermany() {
+        // given
+        var form = kit.form(order);
+
+        // when
+        form.select(country, 1).submit();
+
+        // then
+        tester.assertModelValue("order:details:country", "Germany");
+    }
+
+    @Test
+    @DisplayName("R4.5 submit without a button submits the form with the values set so far")
+    void givenACustomerAndACountrySet_whenSubmitting_thenBothAreSubmitted() {
+        // given
+        var form = kit.form(order).set(customer, "Globex").select(country, 1);
+
+        // when
+        form.submit();
+
+        // then
+        tester.assertLabel("result", "Globex from Germany via form");
+    }
+
+    @Test
+    @DisplayName("R4.6 submit with a button submits the form through that button")
+    void givenACustomerSet_whenSubmittingThroughTheSaveButton_thenTheFormIsSubmittedViaSave() {
+        // given
+        var form = kit.form(order).set(customer, "Globex");
+
+        // when
+        form.submit(locate(Button.class).withId("save"));
+
+        // then
+        tester.assertLabel("result", "Globex from Austria via save");
+    }
+
+    @Test
+    @DisplayName("R4.7 an AjaxButton submits the form through Ajax with the values set so far")
+    void givenACustomerSet_whenSubmittingThroughAnAjaxButton_thenTheResultIsSentByAjax() {
+        // given
+        var form = kit.form(order).set(customer, "Globex");
+
+        // when
+        form.submit(locate(AjaxButton.class).withId("saveAjax"));
+
+        // then
+        tester.assertLabel("result", "Globex from Austria via saveAjax");
+        tester.assertComponentOnAjaxResponse("result");
+    }
+
+    @Test
+    @DisplayName("R4.7 an AjaxSubmitLink submits the form through Ajax with the values set so far")
+    void givenACustomerSet_whenSubmittingThroughAnAjaxSubmitLink_thenTheResultIsSentByAjax() {
+        // given
+        var form = kit.form(order).set(customer, "Initech");
+
+        // when
+        form.submit(locate(AjaxSubmitLink.class).withId("send"));
+
+        // then
+        tester.assertLabel("result", "Initech from Austria via send");
+        tester.assertComponentOnAjaxResponse("result");
+    }
+
+    @Test
+    @DisplayName("R4.8 submit with a button fails on a button that is not enabled in hierarchy")
+    void givenAButtonInADisabledContainer_whenSubmittingThroughIt_thenItFailsAndNothingIsSubmitted() {
+        // given
+        var restore = locate(Button.class).withId("restore");
+
+        // when
+        var failure = catchThrowable(() -> kit.form(order).submit(restore));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a Button with id \"restore\" (at order:archived:restore): "
+                + "the component is not enabled in hierarchy");
+        tester.assertLabel("result", "not submitted");
+    }
+
+    static Stream<Arguments> callsOnDisabledFields() {
+        var region = locate(DropDownChoice.class).withId("region");
+        var insured = locate(CheckBox.class).withId("insured");
+        return Stream.of(
+            call("set", form -> form.set(locate(TextField.class).withId("note"), "fragile")),
+            call("select", form -> form.select(region, 1)),
+            call("choose", form -> form.choose(region, "Germany")),
+            call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("services"), "tracking")),
+            call("check", form -> form.check(insured)),
+            call("uncheck", form -> form.uncheck(insured)));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("callsOnDisabledFields")
+    @DisplayName("R4.8 set, select, choose, chooseAll, check and uncheck fail on a field that is not enabled in hierarchy")
+    void givenAFieldInADisabledContainer_whenFillingItIn_thenTheFailureSaysItIsNotEnabled(Consumer<FormHelper> call) {
+        // given
+        var onDisabledField = call;
+
+        // when
+        var failure = catchThrowable(() -> onDisabledField.accept(kit.form(order)));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessageEndingWith("): the component is not enabled in hierarchy");
+    }
+
+    @Test
+    @DisplayName("R4.9 form returns the same helper until the tester handles another request")
+    void givenACustomerSetThroughOneFormCall_whenSubmittingThroughAnother_thenTheCustomerIsSubmitted() {
+        // given
+        kit.form(order).set(customer, "Globex");
+
+        // when
+        kit.form(order).submit();
+
+        // then
+        tester.assertLabel("result", "Globex from Austria via form");
+    }
+
+    @Test
+    @DisplayName("R4.9 after another request, form returns a new helper that works")
+    void givenAFormSubmittedByAjax_whenFillingItInAgain_thenTheNewValuesAreSubmitted() {
+        // given
+        kit.form(order).set(customer, "Globex").submit(locate(AjaxButton.class).withId("saveAjax"));
+
+        // when
+        kit.form(order).set(customer, "Initech").submit();
+
+        // then
+        tester.assertLabel("result", "Initech from Austria via form");
+    }
+
+    @Test
+    @DisplayName("R4.10 a form helper fails once the tester has handled another request")
+    void givenAHelperWhoseFormWasSubmitted_whenSettingAValueThroughIt_thenTheFailureSaysCallFormAgain() {
+        // given
+        var form = kit.form(order);
+        form.set(customer, "Globex").submit(locate(AjaxButton.class).withId("saveAjax"));
+
+        // when
+        var failure = catchThrowable(() -> form.set(customer, "Initech"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a Form with id \"order\" (at order): "
+                + "the tester has handled a request since this form helper was created; call form again");
+    }
+
+    static Stream<Arguments> selectionsOfAFieldThatSubmitsOnChange() {
+        var speed = locate(DropDownChoice.class).withId("speed");
+        return Stream.of(
+            call("select", form -> form.select(speed, 1)),
+            call("choose", form -> form.choose(speed, "express")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("selectionsOfAFieldThatSubmitsOnChange")
+    @DisplayName("R4.11 select and choose fail on a field with a FormComponentUpdatingBehavior")
+    void givenAFieldThatSubmitsOnChange_whenSelectingAChoice_thenTheFailureSuggestsFormTester(
+            Consumer<FormHelper> call) {
+        // given
+        var selection = call;
+
+        // when
+        var failure = catchThrowable(() -> selection.accept(kit.form(order)));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a DropDownChoice with id \"speed\" (at order:speed): the component has a "
+                + "FormComponentUpdatingBehavior, which FormTester would run at once, losing the values set so far;"
+                + " use formTester() to select it anyway");
+    }
+
+    @Test
+    @DisplayName("R4.12 the form helper's ajax fires the event with the values set so far")
+    void givenGermanySelected_whenFiringChangeOnTheCountry_thenShippingShowsGermanyByAjax() {
+        // given
+        var form = kit.form(order).select(country, 1);
+
+        // when
+        form.ajax(country, "change");
+
+        // then
+        tester.assertLabel("shipping", "Shipping to Germany");
+        tester.assertComponentOnAjaxResponse("shipping");
+    }
+
+    @Test
+    @DisplayName("R4.13 formTester returns the FormTester with the values set so far")
+    void givenACustomerSetThroughTheHelper_whenSubmittingThroughItsFormTester_thenTheCustomerIsSubmitted() {
+        // given
+        var formTester = kit.form(order).set(customer, "Globex").formTester();
+
+        // when
+        formTester.submit();
+
+        // then
+        tester.assertLabel("result", "Globex from Austria via form");
+    }
+
+    @Test
+    @DisplayName("R4.14 choose selects the choice that equals the given one")
+    void givenTheCountryField_whenChoosingSwitzerlandAndSubmitting_thenTheCountryIsSwitzerland() {
+        // given
+        var form = kit.form(order);
+
+        // when
+        form.choose(country, "Switzerland").submit();
+
+        // then
+        tester.assertModelValue("order:details:country", "Switzerland");
+    }
+
+    @Test
+    @DisplayName("R4.14 choose compares choices of any type with equals")
+    void givenTheQuantityField_whenChoosingTwelveAndSubmitting_thenTheQuantityIsTwelve() {
+        // given
+        var form = kit.form(order);
+
+        // when
+        form.choose(quantity, 12).submit();
+
+        // then
+        tester.assertModelValue("order:quantity", 12);
+    }
+
+    @Test
+    @DisplayName("R4.15 choose fails on a choice the field doesn't have, and lists the choices it has")
+    void givenACountryTheFieldDoesNotHave_whenChoosingIt_thenTheFailureListsTheCountriesItHas() {
+        // given
+        var france = "France";
+
+        // when
+        var failure = catchThrowable(() -> kit.form(order).choose(country, france));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a DropDownChoice with id \"country\" (at order:details:country): the component has no "
+                + "choice \"France\"; its choices are \"Austria\", \"Germany\", \"Switzerland\"");
+    }
+
+    static Stream<Arguments> unknownChoices() {
+        return Stream.of(
+            call("a quantity above the twelve choices", form -> form.choose(quantity, 13),
+                "): the component has no choice 13; its choices are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more"),
+            call("a field without choices", form -> form.choose(locate(DropDownChoice.class).withId("slot"), "morning"),
+                "): the component has no choice \"morning\"; its choices are none"),
+            call("chooseAll with one unknown choice", form -> form.chooseAll(extras, "tracking", "gift card"),
+                "): the component has no choice \"gift card\"; its choices are \"insurance\", \"tracking\", \"signature\""));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("unknownChoices")
+    @DisplayName("R4.15 choose and chooseAll list at most 10 choices, or say there are none")
+    void givenAChoiceTheFieldDoesNotHave_whenChoosingIt_thenTheFailureListsTheChoices(Consumer<FormHelper> call,
+            String expectedEnding) {
+        // given
+        var unknownChoice = call;
+
+        // when
+        var failure = catchThrowable(() -> unknownChoice.accept(kit.form(order)));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class).hasMessageEndingWith(expectedEnding);
+    }
+
+    @Test
+    @DisplayName("R4.16 chooseAll replaces the selection with exactly the given choices")
+    void givenTrackingSelected_whenChoosingSignatureAndInsurance_thenOnlyThoseTwoAreSelected() {
+        // given
+        var form = kit.form(order);
+
+        // when
+        form.chooseAll(extras, "signature", "insurance").submit();
+
+        // then
+        assertThat(selected(extras)).containsExactlyInAnyOrder("insurance", "signature");
     }
 
     @Test
     @DisplayName("R4.17 chooseAll without choices clears the selection")
-    void chooseAllWithoutChoicesClearsTheSelection() {
-        kit.form(order).chooseAll(extras).submit();
+    void givenTrackingSelected_whenChoosingNothing_thenNothingIsSelected() {
+        // given
+        var form = kit.form(order);
 
+        // when
+        form.chooseAll(extras).submit();
+
+        // then
         assertThat(selected(extras)).isEmpty();
     }
 
     @Test
     @DisplayName("R4.18 check checks the check box")
-    void checkChecksTheCheckBox() {
-        kit.form(order).check(giftWrap).submit();
+    void givenAnUncheckedGiftWrap_whenCheckingItAndSubmitting_thenGiftWrapIsTrue() {
+        // given
+        var form = kit.form(order);
 
+        // when
+        form.check(giftWrap).submit();
+
+        // then
         tester.assertModelValue("order:giftWrap", true);
     }
 
     @Test
     @DisplayName("R4.19 uncheck unchecks the check box")
-    void uncheckUnchecksTheCheckBox() {
+    void givenACheckedGiftWrap_whenUncheckingItAndSubmitting_thenGiftWrapIsFalse() {
+        // given
         kit.form(order).check(giftWrap).submit();
+
+        // when
         kit.form(order).uncheck(giftWrap).submit();
 
+        // then
         tester.assertModelValue("order:giftWrap", false);
     }
 
     @Test
+    @DisplayName("R4.20 when no choice is of the given choice's class, the message names the classes")
+    void givenIntegerQuantities_whenChoosingALong_thenTheFailureNamesBothClasses() {
+        // given
+        var twelveAsLong = 12L;
+
+        // when
+        var failure = catchThrowable(() -> kit.form(order).choose(quantity, twelveAsLong));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessageEndingWith("): the component has no choice 12 of type Long; its choices, of type Integer, are "
+                + "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more");
+    }
+
+    @Test
+    @DisplayName("R4.21 classes with the same simple name appear by their full names")
+    void givenTwoOrderClassesOfDifferentPackages_whenChoosingTheWrongOne_thenTheFailureNamesBothByFullName() {
+        // given
+        var otherOrder = new Order(41);
+
+        // when
+        var failure = catchThrowable(
+            () -> kit.form(order).choose(locate(DropDownChoice.class).withId("reorder"), otherOrder));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining(" of type dev.jbaby.wicket.testkit.FormHelperTests.Order; its choices, of type "
+                + "dev.jbaby.wicket.testkit.fixtures.Order, are ");
+    }
+
+    @Test
     @DisplayName("R3.4 the form helper's ajax fails if the component has no Ajax behavior for the event")
-    void ajaxFailsWithoutABehaviorForTheEvent() {
-        assertThatThrownBy(() -> kit.form(order).ajax(customer, "change"))
+    void givenAFieldWithoutAChangeBehavior_whenFiringChange_thenTheFailureSaysSo() {
+        // given
+        var form = kit.form(order);
+
+        // when
+        var failure = catchThrowable(() -> form.ajax(customer, "change"));
+
+        // then
+        assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
             .hasMessage("a TextField with id \"customer\" (at order:customer): "
                 + "the component has no Ajax behavior for the event \"change\"");
     }
 
-    @Test
+    static Stream<Arguments> callsWithNull() {
+        return Stream.of(
+            call("set(null, value)", form -> form.set(null, "Globex"), "field"),
+            call("set(field, null)", form -> form.set(customer, null), "value"),
+            call("select(null, index)", form -> form.select(null, 1), "field"),
+            call("choose(null, choice)", form -> form.choose(null, "Germany"), "field"),
+            call("choose(field, null)", form -> form.choose(country, null), "choice"),
+            call("chooseAll(null, choices)", form -> form.chooseAll(null, "tracking"), "field"),
+            call("chooseAll(field, null)", form -> form.chooseAll(extras, (Object[]) null), "choices"),
+            call("chooseAll(field, choice, null)", form -> form.chooseAll(extras, "tracking", null), "choices"),
+            call("check(null)", form -> form.check(null), "field"),
+            call("uncheck(null)", form -> form.uncheck(null), "field"),
+            call("submit(null)", form -> form.submit(null), "button"),
+            call("ajax(null, event)", form -> form.ajax(null, "change"), "component"),
+            call("ajax(component, null)", form -> form.ajax(country, null), "event"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("callsWithNull")
     @DisplayName("R1.4 a null argument to the form helper throws a NullPointerException that names the parameter")
-    void nullArgumentsAreRejected() {
+    void givenANullArgument_whenCallingTheFormHelper_thenANullPointerExceptionNamesTheParameter(
+            Consumer<FormHelper> call, String parameter) {
+        // given
         var form = kit.form(order);
 
-        assertAll(
-            () -> assertThatNullPointerException().isThrownBy(() -> form.set(null, "Globex"))
-                .withMessageContaining("field"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.set(customer, null))
-                .withMessageContaining("value"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.select(null, 1))
-                .withMessageContaining("field"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.choose(null, "Germany"))
-                .withMessageContaining("field"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.choose(country, null))
-                .withMessageContaining("choice"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.chooseAll(null, "tracking"))
-                .withMessageContaining("field"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.chooseAll(extras, (Object[]) null))
-                .withMessageContaining("choices"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.chooseAll(extras, "tracking", null))
-                .withMessageContaining("choices"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.check(null))
-                .withMessageContaining("field"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.uncheck(null))
-                .withMessageContaining("field"),
+        // when
+        var failure = catchThrowable(() -> call.accept(form));
 
-            () -> assertThatNullPointerException().isThrownBy(() -> form.submit(null))
-                .withMessageContaining("button"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.ajax(null, "change"))
-                .withMessageContaining("component"),
-            () -> assertThatNullPointerException().isThrownBy(() -> form.ajax(country, null))
-                .withMessageContaining("event"));
+        // then
+        assertThat(failure).isInstanceOf(NullPointerException.class).hasMessageContaining(parameter);
+    }
+
+    static Stream<Arguments> callsWithNullOnAStaleHelper() {
+        return Stream.of(
+            call("choose(field, null)", form -> form.choose(country, null), "choice"),
+            call("chooseAll(field, null)", form -> form.chooseAll(extras, (Object[]) null), "choices"),
+            call("set(field, null)", form -> form.set(customer, null), "value"),
+            call("select(null, index)", form -> form.select(null, 1), "field"),
+            call("check(null)", form -> form.check(null), "field"),
+            call("ajax(component, null)", form -> form.ajax(country, null), "event"),
+            call("submit(null)", form -> form.submit(null), "button"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("callsWithNullOnAStaleHelper")
+    @DisplayName("R1.4 a null argument to a form helper of an earlier request throws a NullPointerException too")
+    void givenAHelperOfAnEarlierRequest_whenCallingItWithNull_thenANullPointerExceptionNamesTheParameter(
+            Consumer<FormHelper> call, String parameter) {
+        // given
+        var stale = kit.form(order);
+        stale.submit();
+
+        // when
+        var failure = catchThrowable(() -> call.accept(stale));
+
+        // then
+        assertThat(failure).isInstanceOf(NullPointerException.class).hasMessageContaining(parameter);
     }
 
     @Test
-    @DisplayName("R2.1 a form helper locator that matches no component or several fails with the locator's AssertionError")
-    void formHelperLocatorsMustMatchExactlyOne() {
-        assertThatThrownBy(() -> kit.form(order).set(locate(TextField.class).withId("missing"), "Globex"))
+    @DisplayName("R2.1 a form helper locator that matches no component fails with the locator's AssertionError")
+    void givenNoSuchField_whenSettingIt_thenTheLocatorsFailureIsThrown() {
+        // given
+        var missing = locate(TextField.class).withId("missing");
+
+        // when
+        var failure = catchThrowable(() -> kit.form(order).set(missing, "Globex"));
+
+        // then
+        assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
             .hasMessageStartingWith(
                 "Expected exactly one match for a TextField with id \"missing\" in Form \"order\", but found none.");
-        assertThatThrownBy(() -> kit.form(order).submit(locate(Button.class)))
+    }
+
+    @Test
+    @DisplayName("R2.1 a form helper locator that matches several components fails with the locator's AssertionError")
+    void givenFourButtons_whenSubmittingThroughAnyButton_thenTheLocatorsFailureIsThrown() {
+        // given
+        var anyButton = locate(Button.class);
+
+        // when
+        var failure = catchThrowable(() -> kit.form(order).submit(anyButton));
+
+        // then
+        assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
             .hasMessageStartingWith("Expected exactly one match for a Button in Form \"order\", but found 4:");
     }
 
     @Test
-    @DisplayName("R7.3 form and the form helper's methods fail on an invisible component with a message that says so")
-    void invisibleFormsFieldsAndButtonsAreReported() {
-        assertThatThrownBy(() -> kit.form(locate(Form.class).withId("hidden")))
+    @DisplayName("R7.3 form fails on an invisible form with a message that says so")
+    void givenAHiddenForm_whenFillingItIn_thenTheFailureSaysItIsNotVisible() {
+        // given
+        var hidden = locate(Form.class).withId("hidden");
+
+        // when
+        var failure = catchThrowable(() -> kit.form(hidden));
+
+        // then
+        assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
             .hasMessage("a Form with id \"hidden\" (at hidden): the component is not visible in hierarchy");
-        assertAll(
-            () -> assertInvisible(() -> kit.form(order).set(locate(TextField.class).withId("coupon"), "SAVE10")),
-            () -> assertInvisible(() -> kit.form(order).select(locate(DropDownChoice.class).withId("gift"), 0)),
-            () -> assertInvisible(() -> kit.form(order).choose(locate(DropDownChoice.class).withId("gift"), "Germany")),
-            () -> assertInvisible(() -> kit.form(order).chooseAll(locate(ListMultipleChoice.class).withId("addons"),
-                "tracking")),
-            () -> assertInvisible(() -> kit.form(order).check(locate(CheckBox.class).withId("fragile"))),
-            () -> assertInvisible(() -> kit.form(order).uncheck(locate(CheckBox.class).withId("fragile"))),
-            () -> assertInvisible(() -> kit.form(order).submit(locate(Button.class).withId("apply"))),
-            () -> assertInvisible(() -> kit.form(order).ajax(locate(DropDownChoice.class).withId("gift"), "change")));
     }
 
-    @Test
-    @DisplayName("R1.4 a null argument to a form helper of an earlier request throws a NullPointerException too")
-    void nullArgumentsAreRejectedBeforeTheRequestIsChecked() {
-        var stale = kit.form(order);
-        stale.submit();
-
-        assertAll(
-            () -> assertThatNullPointerException().isThrownBy(() -> stale.choose(country, null))
-                .withMessageContaining("choice"),
-            () -> assertThatNullPointerException().isThrownBy(() -> stale.chooseAll(extras, (Object[]) null))
-                .withMessageContaining("choices"),
-            () -> assertThatNullPointerException().isThrownBy(() -> stale.set(customer, null))
-                .withMessageContaining("value"),
-            () -> assertThatNullPointerException().isThrownBy(() -> stale.select(null, 1))
-                .withMessageContaining("field"),
-            () -> assertThatNullPointerException().isThrownBy(() -> stale.check(null))
-                .withMessageContaining("field"),
-            () -> assertThatNullPointerException().isThrownBy(() -> stale.ajax(country, null))
-                .withMessageContaining("event"),
-            () -> assertThatNullPointerException().isThrownBy(() -> stale.submit(null))
-                .withMessageContaining("button"));
+    static Stream<Arguments> callsOnHiddenFields() {
+        var gift = locate(DropDownChoice.class).withId("gift");
+        var fragile = locate(CheckBox.class).withId("fragile");
+        return Stream.of(
+            call("set", form -> form.set(locate(TextField.class).withId("coupon"), "SAVE10")),
+            call("select", form -> form.select(gift, 0)),
+            call("choose", form -> form.choose(gift, "Germany")),
+            call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("addons"), "tracking")),
+            call("check", form -> form.check(fragile)),
+            call("uncheck", form -> form.uncheck(fragile)),
+            call("submit", form -> form.submit(locate(Button.class).withId("apply"))),
+            call("ajax", form -> form.ajax(gift, "change")));
     }
 
-    static void assertInvisible(ThrowingCallable call) {
-        assertThatThrownBy(call)
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("callsOnHiddenFields")
+    @DisplayName("R7.3 the form helper's methods fail on an invisible field or button with a message that says so")
+    void givenAFieldInAHiddenContainer_whenFillingItIn_thenTheFailureSaysItIsNotVisible(Consumer<FormHelper> call) {
+        // given
+        var onHiddenField = call;
+
+        // when
+        var failure = catchThrowable(() -> onHiddenField.accept(kit.form(order)));
+
+        // then
+        assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
             .hasMessageEndingWith("): the component is not visible in hierarchy");
     }

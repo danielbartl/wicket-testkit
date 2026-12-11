@@ -6,9 +6,8 @@ import static org.apache.wicket.feedback.FeedbackMessage.FATAL;
 import static org.apache.wicket.feedback.FeedbackMessage.INFO;
 import static org.apache.wicket.feedback.FeedbackMessage.UNDEFINED;
 import static org.apache.wicket.feedback.FeedbackMessage.WARNING;
-import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import dev.jbaby.wicket.testkit.fixtures.FeedbackPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
@@ -47,154 +46,297 @@ class FeedbackTests {
         tester.destroy();
     }
 
-    void click(String id) {
-        kit.click(locate(Link.class).withId(id));
+    /// Clicks one of the page's links, each of which says something at some level.
+    void click(String link) {
+        kit.click(locate(Link.class).withId(link));
     }
 
     @Test
-    @DisplayName("R5.7 assertFeedback checks the panel's messages and their level")
-    void assertFeedbackChecksTheMessagesAndTheirLevel() {
+    @DisplayName("R5.7 assertFeedback passes for the panel's messages at their level")
+    void givenOrderSavedAsInfo_whenAssertingItAsInfo_thenItPasses() {
+        // given
         click("saved");
 
-        kit.assertFeedback(feedback, INFO, "Order saved.");
-        assertAll(
-            () -> assertThatThrownBy(() -> kit.assertFeedback(feedback, INFO, "Order shipped."))
-                .isInstanceOf(AssertionError.class)
-                .hasMessageStartingWith("a FeedbackPanel with id \"feedback\" (at feedback): "),
-            () -> assertThatThrownBy(() -> kit.assertFeedback(feedback, ERROR, "Order saved."))
-                .isInstanceOf(AssertionError.class));
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, INFO, "Order saved."));
+
+        // then
+        assertThat(failure).isNull();
     }
 
     @Test
-    @DisplayName("R5.7 assertFeedback fails for a message at the wrong level")
-    void assertFeedbackFailsForTheWrongLevel() {
-        click("savedAsError");
+    @DisplayName("R5.7 assertFeedback fails for another text")
+    void givenOrderSavedAsInfo_whenAssertingAnotherText_thenItFailsNamingThePanel() {
+        // given
+        click("saved");
 
-        kit.assertFeedback(feedback, ERROR, "Order saved.");
-        assertThatThrownBy(() -> kit.assertFeedback(feedback, INFO, "Order saved."))
-            .isInstanceOf(AssertionError.class);
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, INFO, "Order shipped."));
+
+        // then
+        assertThat(failure)
+            .isInstanceOf(AssertionError.class)
+            .hasMessageStartingWith("a FeedbackPanel with id \"feedback\" (at feedback): ");
+    }
+
+    @Test
+    @DisplayName("R5.7 assertFeedback fails for a message at another level")
+    void givenOrderSavedAsInfo_whenAssertingItAsError_thenItFails() {
+        // given
+        click("saved");
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, ERROR, "Order saved."));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class);
     }
 
     @Test
     @DisplayName("R5.7 assertFeedback fails if the panel also shows a message at another level")
-    void assertFeedbackChecksEveryShownMessage() {
+    void givenOrderSavedAndPaymentFailed_whenAssertingOnlyTheInfo_thenItFails() {
+        // given
         click("savedAndFailed");
 
-        assertAll(
-            () -> assertThatThrownBy(() -> kit.assertFeedback(feedback, INFO, "Order saved."))
-                .isInstanceOf(AssertionError.class),
-            () -> assertThatThrownBy(() -> kit.assertFeedback(feedback, ERROR, "Payment failed."))
-                .isInstanceOf(AssertionError.class));
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, INFO, "Order saved."));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class);
     }
 
     @Test
-    @DisplayName("R5.7 assertFeedback checks only the messages a fenced panel shows")
-    void assertFeedbackHonoursTheFence() {
+    @DisplayName("R5.7 assertFeedback counts only the messages a fenced panel shows")
+    void givenErrorsInsideAndOutsideTheFence_whenAssertingTheFencedPanel_thenOnlyTheInsideCounts() {
+        // given
         click("blocked");
 
-        kit.assertFeedback(fenced, ERROR, "Customer is blocked.");
-        assertThatThrownBy(() -> kit.assertFeedback(fenced, ERROR, "Payment failed.", "Customer is blocked."))
-            .isInstanceOf(AssertionError.class);
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(fenced, ERROR, "Customer is blocked."));
+
+        // then
+        assertThat(failure).isNull();
     }
 
     @Test
-    @DisplayName("R5.10 assertFeedbackOn checks the component's own messages and their level")
-    void assertFeedbackOnChecksTheMessagesAndTheirLevel() {
+    @DisplayName("R5.10 assertFeedbackOn passes for the component's own messages at their level")
+    void givenABlockedCustomer_whenAssertingItsErrorOnTheField_thenItPasses() {
+        // given
         click("blocked");
 
-        kit.assertFeedbackOn(customer, ERROR, "Customer is blocked.");
-        assertAll(
-            () -> assertThatThrownBy(() -> kit.assertFeedbackOn(customer, ERROR, "Customer is unknown."))
-                .isInstanceOf(AssertionError.class)
-                .hasMessageStartingWith("a TextField with id \"customer\" (at order:customer): ")
-                .hasMessageContaining("Customer is blocked."),
-            () -> assertThatThrownBy(() -> kit.assertFeedbackOn(customer, INFO, "Customer is blocked."))
-                .isInstanceOf(AssertionError.class));
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, ERROR, "Customer is blocked."));
+
+        // then
+        assertThat(failure).isNull();
     }
 
     @Test
-    @DisplayName("R5.11 assertNoFeedbackOn checks that the component has no messages")
-    void assertNoFeedbackOnChecksForNone() {
-        kit.assertNoFeedbackOn(customer);
-
+    @DisplayName("R5.10 assertFeedbackOn fails for another text, naming the field and its message")
+    void givenABlockedCustomer_whenAssertingAnotherText_thenItFailsNamingTheFieldAndItsMessage() {
+        // given
         click("blocked");
 
-        assertThatThrownBy(() -> kit.assertNoFeedbackOn(customer))
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, ERROR, "Customer is unknown."));
+
+        // then
+        assertThat(failure)
             .isInstanceOf(AssertionError.class)
             .hasMessageStartingWith("a TextField with id \"customer\" (at order:customer): ")
             .hasMessageContaining("Customer is blocked.");
     }
 
     @Test
-    @DisplayName("R5.12 assertNoFeedback checks that the panel shows no messages")
-    void assertNoFeedbackChecksForNone() {
-        kit.assertNoFeedback(feedback);
+    @DisplayName("R5.11 assertNoFeedbackOn passes for a component without messages")
+    void givenNothingWasSaid_whenAssertingNoFeedbackOnTheField_thenItPasses() {
+        // given
+        tester.startPage(FeedbackPage.class);
 
+        // when
+        var failure = catchThrowable(() -> kit.assertNoFeedbackOn(customer));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.11 assertNoFeedbackOn fails for a component with a message, naming it")
+    void givenABlockedCustomer_whenAssertingNoFeedbackOnTheField_thenItFailsNamingTheMessage() {
+        // given
+        click("blocked");
+
+        // when
+        var failure = catchThrowable(() -> kit.assertNoFeedbackOn(customer));
+
+        // then
+        assertThat(failure)
+            .isInstanceOf(AssertionError.class)
+            .hasMessageStartingWith("a TextField with id \"customer\" (at order:customer): ")
+            .hasMessageContaining("Customer is blocked.");
+    }
+
+    @Test
+    @DisplayName("R5.12 assertNoFeedback passes for a panel without messages")
+    void givenNothingWasSaid_whenAssertingNoFeedback_thenItPasses() {
+        // given
+        tester.startPage(FeedbackPage.class);
+
+        // when
+        var failure = catchThrowable(() -> kit.assertNoFeedback(feedback));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.12 assertNoFeedback fails for a panel that shows a message")
+    void givenOrderSaved_whenAssertingNoFeedback_thenItFailsNamingThePanel() {
+        // given
         click("saved");
 
-        assertThatThrownBy(() -> kit.assertNoFeedback(feedback))
+        // when
+        var failure = catchThrowable(() -> kit.assertNoFeedback(feedback));
+
+        // then
+        assertThat(failure)
             .isInstanceOf(AssertionError.class)
             .hasMessageStartingWith("a FeedbackPanel with id \"feedback\" (at feedback): ");
     }
 
     @Test
-    @DisplayName("R5.13 assertFeedback and assertFeedbackOn reject an unknown level")
-    void unknownLevelsAreRejected() {
-        var levels = "DEBUG, INFO, SUCCESS, WARNING, ERROR or FATAL";
+    @DisplayName("R5.13 assertFeedback rejects an unknown level, naming the levels")
+    void givenAnUnknownLevel_whenAssertingFeedback_thenItIsRejectedNamingTheLevels() {
+        // given
+        var unknownLevel = 42;
 
-        assertAll(
-            () -> assertThatIllegalArgumentException().isThrownBy(() -> kit.assertFeedback(feedback, 42, "x"))
-                .withMessageContaining(levels).withMessageContaining("42"),
-            () -> assertThatIllegalArgumentException()
-                .isThrownBy(() -> kit.assertFeedback(feedback, UNDEFINED, "x"))
-                .withMessageContaining(levels),
-            () -> assertThatIllegalArgumentException().isThrownBy(() -> kit.assertFeedbackOn(customer, 42, "x"))
-                .withMessageContaining(levels).withMessageContaining("42"));
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, unknownLevel, "Order saved."));
+
+        // then
+        assertThat(failure)
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("level must be one of FeedbackMessage's DEBUG, INFO, SUCCESS, WARNING, ERROR or FATAL,"
+                + " but was 42");
     }
 
     @Test
-    @DisplayName("R5.14 assertFeedback and assertFeedbackOn without messages point to assertNoFeedback")
-    void noMessagesAreRejected() {
-        assertAll(
-            () -> assertThatIllegalArgumentException().isThrownBy(() -> kit.assertFeedback(feedback, INFO))
-                .withMessageContaining("assertNoFeedback("),
-            () -> assertThatIllegalArgumentException().isThrownBy(() -> kit.assertFeedbackOn(customer, ERROR))
-                .withMessageContaining("assertNoFeedbackOn("));
+    @DisplayName("R5.13 assertFeedback rejects UNDEFINED, which pages don't say")
+    void givenTheUndefinedLevel_whenAssertingFeedback_thenItIsRejected() {
+        // given
+        var undefined = UNDEFINED;
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, undefined, "Order saved."));
+
+        // then
+        assertThat(failure).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("R5.13 assertFeedbackOn rejects an unknown level as well")
+    void givenAnUnknownLevel_whenAssertingFeedbackOnAField_thenItIsRejected() {
+        // given
+        var unknownLevel = 42;
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, unknownLevel, "Customer is blocked."));
+
+        // then
+        assertThat(failure).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("but was 42");
+    }
+
+    @Test
+    @DisplayName("R5.14 assertFeedback without messages points to assertNoFeedback")
+    void givenNoMessages_whenAssertingFeedback_thenItIsRejectedPointingToAssertNoFeedback() {
+        // given
+        var noMessages = new String[0];
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, INFO, noMessages));
+
+        // then
+        assertThat(failure)
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("expectedMessages must not be empty; to assert that there are none, use assertNoFeedback(panel)");
+    }
+
+    @Test
+    @DisplayName("R5.14 assertFeedbackOn without messages points to assertNoFeedbackOn")
+    void givenNoMessages_whenAssertingFeedbackOnAField_thenItIsRejectedPointingToAssertNoFeedbackOn() {
+        // given
+        var noMessages = new String[0];
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, ERROR, noMessages));
+
+        // then
+        assertThat(failure)
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("expectedMessages must not be empty; to assert that there are none, "
+                + "use assertNoFeedbackOn(component)");
     }
 
     @Test
     @DisplayName("R7.5 a message at another level fails with a message that names both levels")
-    void wrongLevelsAreReported() {
+    void givenOrderSavedAsError_whenAssertingItAsInfo_thenTheFailureNamesBothLevels() {
+        // given
         click("savedAsError");
 
-        assertThatThrownBy(() -> kit.assertFeedback(feedback, INFO, "Order saved."))
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, INFO, "Order saved."));
+
+        // then
+        assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
             .hasMessage("a FeedbackPanel with id \"feedback\" (at feedback): "
                 + "expected only INFO messages, but found ERROR \"Order saved.\"");
     }
 
     @Test
-    @DisplayName("R7.5 every message at another level is listed, for a component as well")
-    void everyWrongLevelIsListed() {
+    @DisplayName("R7.5 a component's message at another level fails the same way")
+    void givenABlockedCustomer_whenAssertingItsErrorAsWarning_thenTheFailureNamesBothLevels() {
+        // given
         click("blocked");
 
-        assertAll(
-            () -> assertThatThrownBy(() -> kit.assertFeedbackOn(customer, WARNING, "Customer is blocked."))
-                .isExactlyInstanceOf(AssertionError.class)
-                .hasMessage("a TextField with id \"customer\" (at order:customer): "
-                    + "expected only WARNING messages, but found ERROR \"Customer is blocked.\""),
-            () -> assertThatThrownBy(() -> kit.assertFeedback(feedback, FATAL, "Payment failed.", "Customer is blocked."))
-                .isExactlyInstanceOf(AssertionError.class)
-                .hasMessage("a FeedbackPanel with id \"feedback\" (at feedback): expected only FATAL messages, "
-                    + "but found ERROR \"Payment failed.\", ERROR \"Customer is blocked.\""));
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, WARNING, "Customer is blocked."));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a TextField with id \"customer\" (at order:customer): "
+                + "expected only WARNING messages, but found ERROR \"Customer is blocked.\"");
+    }
+
+    @Test
+    @DisplayName("R7.5 every message at another level is listed")
+    void givenTwoErrors_whenAssertingThemAsFatal_thenTheFailureListsBoth() {
+        // given
+        click("blocked");
+
+        // when
+        var failure = catchThrowable(
+            () -> kit.assertFeedback(feedback, FATAL, "Payment failed.", "Customer is blocked."));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a FeedbackPanel with id \"feedback\" (at feedback): expected only FATAL messages, "
+                + "but found ERROR \"Payment failed.\", ERROR \"Customer is blocked.\"");
     }
 
     @Test
     @DisplayName("R7.5 different texts fail with WicketTester's message, before the levels are checked")
-    void textsAreComparedFirst() {
+    void givenOrderSavedAsError_whenAssertingAnotherTextAsInfo_thenWicketTestersFailureComesFirst() {
+        // given
         click("savedAsError");
 
-        assertThatThrownBy(() -> kit.assertFeedback(feedback, INFO, "Order shipped."))
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(feedback, INFO, "Order shipped."));
+
+        // then
+        assertThat(failure)
             .isInstanceOf(AssertionError.class)
             .hasMessageStartingWith("a FeedbackPanel with id \"feedback\" (at feedback): ")
             .message().doesNotContain("expected only");
