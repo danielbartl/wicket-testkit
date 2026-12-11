@@ -11,6 +11,7 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 
 import dev.jbaby.wicket.testkit.fixtures.FeedbackPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
+import java.io.Serializable;
 import org.apache.wicket.feedback.FencedFeedbackPanel;
 import org.apache.wicket.markup.html.form.TextField;
 import org.apache.wicket.markup.html.link.Link;
@@ -250,7 +251,7 @@ class FeedbackTests {
     @DisplayName("R5.14 assertFeedback without messages points to assertNoFeedback")
     void givenNoMessages_whenAssertingFeedback_thenItIsRejectedPointingToAssertNoFeedback() {
         // given
-        var noMessages = new String[0];
+        var noMessages = new Serializable[0];
 
         // when
         var failure = catchThrowable(() -> kit.assertFeedback(feedback, INFO, noMessages));
@@ -265,7 +266,7 @@ class FeedbackTests {
     @DisplayName("R5.14 assertFeedbackOn without messages points to assertNoFeedbackOn")
     void givenNoMessages_whenAssertingFeedbackOnAField_thenItIsRejectedPointingToAssertNoFeedbackOn() {
         // given
-        var noMessages = new String[0];
+        var noMessages = new Serializable[0];
 
         // when
         var failure = catchThrowable(() -> kit.assertFeedbackOn(customer, ERROR, noMessages));

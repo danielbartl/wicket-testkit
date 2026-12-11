@@ -6,6 +6,9 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import dev.jbaby.wicket.testkit.fixtures.MembershipPage;
+import dev.jbaby.wicket.testkit.fixtures.MembershipPage.Country;
+import dev.jbaby.wicket.testkit.fixtures.MembershipPage.Role;
 import dev.jbaby.wicket.testkit.fixtures.OrderFormPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
 import java.util.Collection;
@@ -28,6 +31,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// Each test starts with the id of the requirement it proves.
 /// The requirements live in this package's `package-info.java`.
@@ -221,7 +225,10 @@ class FormHelperTests {
             call("set", form -> form.set(locate(TextField.class).withId("note"), "fragile")),
             call("select", form -> form.select(region, 1)),
             call("choose", form -> form.choose(region, "Germany")),
+            call("choose by predicate", form -> form.choose(region, String.class, "Germany"::equals, "is Germany")),
             call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("services"), "tracking")),
+            call("chooseAll by predicate",
+                form -> form.chooseAll("services", String.class, "tracking"::equals, "is tracking")),
             call("check", form -> form.check(insured)),
             call("uncheck", form -> form.uncheck(insured)));
     }
@@ -289,7 +296,8 @@ class FormHelperTests {
         var speed = locate(DropDownChoice.class).withId("speed");
         return Stream.of(
             call("select", form -> form.select(speed, 1)),
-            call("choose", form -> form.choose(speed, "express")));
+            call("choose", form -> form.choose(speed, "express")),
+            call("choose by predicate", form -> form.choose(speed, String.class, "express"::equals, "is express")));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -674,6 +682,201 @@ class FormHelperTests {
     }
 
     @Test
+    @DisplayName("R4.23 choose with a predicate selects the one choice of the type that it accepts")
+    void givenCountriesThatEqualOnlyThemselves_whenChoosingTheOneWithCodeDE_thenGermanyIsSubmitted() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var form = kit.form(locate(Form.class).withId("member"));
+
+        // when
+        form.choose(locate(DropDownChoice.class).withId("country"), Country.class,
+            country -> country.code().equals("DE"), "has code DE").submit();
+
+        // then
+        tester.assertLabel("result", "DE as nobody");
+    }
+
+    @Test
+    @DisplayName("R4.23 choose with a predicate takes the field's wicket:id")
+    void givenCountriesThatEqualOnlyThemselves_whenChoosingByIdTheOneWithCodeDK_thenDenmarkIsSubmitted() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
+
+        // when
+        form.choose("country", Country.class, country -> country.code().equals("DK"), "has code DK").submit();
+
+        // then
+        tester.assertLabel("result", "DK as nobody");
+    }
+
+    @Test
+    @DisplayName("R4.24 choose fails if its predicate accepts no choice, and lists the choices")
+    void givenNoCountryWithCodeFR_whenChoosingIt_thenTheFailureListsTheCountries() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
+
+        // when
+        var failure = catchThrowable(
+            () -> form.choose("country", Country.class, country -> country.code().equals("FR"), "has code FR"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("an AbstractChoice with id \"country\" (at member:country): the component has no choice "
+                + "that is a Country that has code FR; its choices are Country[AT], Country[DE], Country[DK]");
+    }
+
+    @Test
+    @DisplayName("R4.24 choose fails if its predicate accepts several choices, and lists those")
+    void givenTwoCountriesWithCodesStartingWithD_whenChoosingOneByThat_thenTheFailureListsBoth() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
+
+        // when
+        var failure = catchThrowable(() -> form.choose("country", Country.class,
+            country -> country.code().startsWith("D"), "has a code starting with D"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("an AbstractChoice with id \"country\" (at member:country): the component has 2 choices "
+                + "that are a Country that has a code starting with D: Country[DE], Country[DK]");
+    }
+
+    @Test
+    @DisplayName("R4.24 choose with a predicate only considers the choices of the given type")
+    void givenCountryChoices_whenChoosingAStringByPredicate_thenNoChoiceIsAccepted() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
+
+        // when
+        var failure = catchThrowable(() -> form.choose("country", String.class, code -> true, "is anything"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessageEndingWith("the component has no choice that is a String that is anything; "
+                + "its choices are Country[AT], Country[DE], Country[DK]");
+    }
+
+    @Test
+    @DisplayName("R4.25 chooseAll with a predicate selects exactly the choices that it accepts")
+    void givenRolesThatEqualOnlyThemselves_whenChoosingAllThatCanEdit_thenAdminAndEditorAreSubmitted() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
+
+        // when
+        form.chooseAll("roles", Role.class, role -> !role.name().equals("viewer"), "can edit").submit();
+
+        // then
+        tester.assertLabel("result", "nowhere as admin, editor");
+    }
+
+    @Test
+    @DisplayName("R4.25 chooseAll with a predicate replaces the selection")
+    void givenAdminAndEditorSelected_whenChoosingAllViewers_thenOnlyTheViewerIsSubmitted() {
+        // given
+        tester.startPage(MembershipPage.class);
+        kit.form("member").chooseAll("roles", Role.class, role -> !role.name().equals("viewer"), "can edit").submit();
+
+        // when
+        kit.form("member").chooseAll(locate(CheckBoxMultipleChoice.class).withId("roles"), Role.class,
+            role -> role.name().equals("viewer"), "is the viewer").submit();
+
+        // then
+        tester.assertLabel("result", "nowhere as viewer");
+    }
+
+    @Test
+    @DisplayName("R4.26 chooseAll fails if its predicate accepts no choice, and lists the choices")
+    void givenNoOwnerRole_whenChoosingAllOwners_thenTheFailureListsTheRoles() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var form = kit.form("member");
+
+        // when
+        var failure = catchThrowable(
+            () -> form.chooseAll("roles", Role.class, role -> role.name().equals("owner"), "is the owner"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a ListMultipleChoice with id \"roles\" (at member:roles): the component has no choice "
+                + "that is a Role that is the owner; its choices are Role[admin], Role[editor], Role[viewer]");
+    }
+
+    @Test
+    @DisplayName("R4.27 choose says when a choice shows the same as the given one but isn't equal")
+    void givenACountryOfTheTestsOwn_whenChoosingIt_thenTheFailureSaysCountryMayNotImplementEquals() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var germany = new Country("DE");
+
+        // when
+        var failure = catchThrowable(() -> kit.form("member").choose("country", germany));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("an AbstractChoice with id \"country\" (at member:country): the component has no choice "
+                + "Country[DE]; its choices are Country[AT], Country[DE], Country[DK]; one of them shows the same "
+                + "but isn't equal, so Country may not implement equals; choose by a predicate instead");
+    }
+
+    @Test
+    @DisplayName("R4.27 chooseAll says when a choice shows the same as a given one but isn't equal")
+    void givenARoleOfTheTestsOwn_whenChoosingAllOfIt_thenTheFailureSaysRoleMayNotImplementEquals() {
+        // given
+        tester.startPage(MembershipPage.class);
+        var admin = new Role("admin");
+
+        // when
+        var failure = catchThrowable(() -> kit.form("member").chooseAll("roles", admin));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessageEndingWith("the component has no choice Role[admin]; its choices are Role[admin], "
+                + "Role[editor], Role[viewer]; one of them shows the same but isn't equal, so Role may not implement "
+                + "equals; choose by a predicate instead");
+    }
+
+    @ParameterizedTest(name = "\"{0}\"")
+    @ValueSource(strings = {"", "  "})
+    @DisplayName("R4.28 choose with a blank description throws an IllegalArgumentException")
+    void givenABlankDescription_whenChoosingByPredicate_thenAnIllegalArgumentExceptionIsThrown(String blank) {
+        // given
+        var form = kit.form(order);
+
+        // when
+        var failure = catchThrowable(() -> form.choose(country, String.class, "Germany"::equals, blank));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(IllegalArgumentException.class)
+            .hasMessage("description must not be blank");
+    }
+
+    @ParameterizedTest(name = "\"{0}\"")
+    @ValueSource(strings = {"", "  "})
+    @DisplayName("R4.28 chooseAll with a blank description throws an IllegalArgumentException")
+    void givenABlankDescription_whenChoosingAllByPredicate_thenAnIllegalArgumentExceptionIsThrown(String blank) {
+        // given
+        var form = kit.form(order);
+
+        // when
+        var failure = catchThrowable(() -> form.chooseAll(extras, String.class, "tracking"::equals, blank));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(IllegalArgumentException.class)
+            .hasMessage("description must not be blank");
+    }
+
+    @Test
     @DisplayName("R3.4 the form helper's ajax fails if the component has no Ajax behavior for the event")
     void givenAFieldWithoutAChangeBehavior_whenFiringChange_thenTheFailureSaysSo() {
         // given
@@ -719,7 +922,29 @@ class FormHelperTests {
             call("ajax(null locator, event)", form -> form.ajax(noLocator, "change"), "component"),
             call("ajax(null id, event)", form -> form.ajax(noId, "change"), "component"),
             call("ajax(component, null)", form -> form.ajax(country, null), "event"),
-            call("ajax(id, null)", form -> form.ajax("country", null), "event"));
+            call("ajax(id, null)", form -> form.ajax("country", null), "event"),
+            call("choose(null locator, type, predicate, description)",
+                form -> form.choose((Locator<DropDownChoice>) null, String.class, "Germany"::equals, "is Germany"),
+                "field"),
+            call("choose(null id, type, predicate, description)",
+                form -> form.choose(noId, String.class, "Germany"::equals, "is Germany"), "field"),
+            call("choose(field, null, predicate, description)",
+                form -> form.choose(country, null, "Germany"::equals, "is Germany"), "type"),
+            call("choose(field, type, null, description)",
+                form -> form.choose(country, String.class, null, "is Germany"), "predicate"),
+            call("choose(field, type, predicate, null)",
+                form -> form.choose("country", String.class, "Germany"::equals, null), "description"),
+            call("chooseAll(null locator, type, predicate, description)",
+                form -> form.chooseAll((Locator<CheckBoxMultipleChoice>) null, String.class, "tracking"::equals,
+                    "is tracking"), "field"),
+            call("chooseAll(null id, type, predicate, description)",
+                form -> form.chooseAll(noId, String.class, "tracking"::equals, "is tracking"), "field"),
+            call("chooseAll(field, null, predicate, description)",
+                form -> form.chooseAll(extras, null, "tracking"::equals, "is tracking"), "type"),
+            call("chooseAll(field, type, null, description)",
+                form -> form.chooseAll(extras, String.class, null, "is tracking"), "predicate"),
+            call("chooseAll(field, type, predicate, null)",
+                form -> form.chooseAll("extras", String.class, "tracking"::equals, null), "description"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -817,7 +1042,10 @@ class FormHelperTests {
             call("set", form -> form.set(locate(TextField.class).withId("coupon"), "SAVE10")),
             call("select", form -> form.select(gift, 0)),
             call("choose", form -> form.choose(gift, "Germany")),
+            call("choose by predicate", form -> form.choose(gift, String.class, "Germany"::equals, "is Germany")),
             call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("addons"), "tracking")),
+            call("chooseAll by predicate",
+                form -> form.chooseAll("addons", String.class, "tracking"::equals, "is tracking")),
             call("check", form -> form.check(fragile)),
             call("uncheck", form -> form.uncheck(fragile)),
             call("submit", form -> form.submit(locate(Button.class).withId("apply"))),

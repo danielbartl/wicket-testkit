@@ -192,6 +192,54 @@
 ///   - giftWrap (has id "giftWrap")
 /// ```
 ///
+/// - R4.23 — When `choose` is called with a type, a predicate and a description, the form
+///   helper shall select the one choice of the located field that is of that type and that the
+///   predicate accepts, as `FormTester.select` does with that choice's index.
+///   _(why: entities that are loaded again for every request often equal only themselves, so
+///   `choose` with a choice of the test's own can't find them, as for the locator's R2.12)_
+/// - R4.24 — If the predicate of R4.23 accepts none of the choices of that type, or several,
+///   then `choose` shall throw an `AssertionError` whose message is the prefix followed by
+///   `the component has no choice that is <a or an> <class name> that <description>; its choices are <choices>`
+///   or by
+///   `the component has <n> choices that are <a or an> <class name> that <description>: <accepted choices>`,
+///   with choices listed as in R4.15.
+///   _(why: a predicate matches more easily than `equals` does, and picking the first of several
+///   would pass by chance)_
+/// - R4.25 — When `chooseAll` is called with a type, a predicate and a description, the form
+///   helper shall replace the located field's selection with exactly the choices that are of
+///   that type and that the predicate accepts, as `FormTester.selectMultiple` does with their
+///   indexes and `replace` set.
+/// - R4.26 — If the predicate of R4.25 accepts none of the choices, then `chooseAll` shall throw
+///   an `AssertionError` whose message is the prefix followed by
+///   `the component has no choice that is <a or an> <class name> that <description>; its choices are <choices>`,
+///   with choices listed as in R4.15.
+///   _(why: `chooseAll` without choices clears a selection; a predicate that accepts nothing is
+///   more likely a mistake)_
+/// - R4.27 — Where a choice given to `choose` or `chooseAll` equals none of the field's choices,
+///   but one of them is of its class and shows as the same value, the message of R4.15 shall
+///   end with `; one of them shows the same but isn't equal, so <class name> may not implement equals; choose by a predicate instead`.
+///   _(why: a message that says there is no choice `Country[DE]` and then lists `Country[DE]`
+///   leaves the reader puzzled)_
+/// - R4.28 — If `choose` or `chooseAll` is given a blank description, then it shall throw an
+///   `IllegalArgumentException`.
+///   _(why: the description is what failure messages show, as for the locator's R4.5)_
+///
+/// Choosing an entity, and the message when the predicate accepts two:
+///
+/// ```java
+/// kit.form("order").choose("country", Country.class, c -> c.code().startsWith("D"), "has a code starting with D");
+/// ```
+///
+/// ```
+/// an AbstractChoice with id "country" (at order:details:country): the component has 2 choices that are a Country that has a code starting with D: Country[DE], Country[DK]
+/// ```
+///
+/// And for a choice of the test's own, of a class that doesn't implement `equals`:
+///
+/// ```
+/// an AbstractChoice with id "country" (at order:details:country): the component has no choice Country[DE]; its choices are Country[AT], Country[DE]; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead
+/// ```
+///
 /// ### R5: Assert about one component
 /// - R5.1 — When `assertLabel` is called, the testkit shall check the located label's text as
 ///   `WicketTester.assertLabel` does.

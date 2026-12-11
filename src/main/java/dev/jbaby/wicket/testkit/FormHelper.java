@@ -11,9 +11,11 @@ import static java.util.stream.Collectors.joining;
 
 import dev.jbaby.wicket.testkit.locator.Locator;
 import dev.jbaby.wicket.testkit.locator.Words;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
 import org.apache.wicket.markup.html.form.AbstractChoice;
@@ -106,8 +108,12 @@ public final class FormHelper {
     /// Selects the choice at an index, as `FormTester.select` does.
     ///
     /// ```java
-    /// form.select(locate(DropDownChoice.class).withId("country"), 2);
+    /// form.select(locate(RadioGroup.class).withId("shipping"), 1);
     /// ```
+    ///
+    /// For a dropdown or a list, prefer [#choose(Locator, Object)]: an index selects another choice
+    /// once the choices are reordered. `select` is the way to set a `RadioGroup` or a `CheckGroup`,
+    /// where the index counts their `Radio` or `Check` components in tree order.
     ///
     /// A field with a `FormComponentUpdatingBehavior` can't be selected this way, because
     /// `FormTester` would send a request for it at once and lose the values set so far. Use
@@ -186,6 +192,64 @@ public final class FormHelper {
         return choose(locate(AbstractChoice.class).withId(notNull(field, "field")), choice);
     }
 
+    /// Selects the one choice of a type that a predicate accepts, as `FormTester.select` does with
+    /// its index. Use it for choices that don't equal each other across requests, such as entities
+    /// a `LoadableDetachableModel` loads again. The description says what the predicate checks.
+    ///
+    /// ```java
+    /// form.choose(locate(DropDownChoice.class).withId("country"), Country.class,
+    ///     country -> country.code().equals("DE"), "has code DE");
+    /// ```
+    ///
+    /// Like `select`, it fails on a field with a `FormComponentUpdatingBehavior`.
+    ///
+    /// @param field the locator of the choice field, inside this form
+    /// @param type the type the choice has to be of
+    /// @param predicate the check the choice has to pass
+    /// @param description what the predicate checks, completing "a Country that …"
+    /// @param <C> the type of the choice
+    /// @return this helper
+    /// @throws AssertionError also if the predicate accepts no choice or several; the message lists
+    ///     them
+    /// @throws IllegalArgumentException if the description is blank
+    public <C> FormHelper choose(@SuppressWarnings("rawtypes") Locator<? extends AbstractChoice> field,
+            Class<C> type, Predicate<? super C> predicate, String description) {
+        notNull(field, "field");
+        var accepts = accepting(type, predicate, description);
+        requireCurrent();
+        var located = (AbstractChoice<?, ?>) locateUsable(field);
+        requireNoUpdatingBehavior(field, located);
+        var choices = located.getChoices();
+        var indexes = indexesOf(field, located, choices, accepts);
+        if (indexes.size() > 1) {
+            throw new AssertionError(prefix(field, located) + "the component has " + indexes.size()
+                + " choices that are " + accepts.phrase() + ": " + listed(indexes.stream().map(choices::get).toList()));
+        }
+        delegate(field, located, () -> formTester.select(formRelativePath(located), indexes.get(0)));
+        return this;
+    }
+
+    /// Selects the one choice of a type that a predicate accepts, of the choice field with a
+    /// `wicket:id`, as [#choose(Locator, Class, Predicate, String)] does with
+    /// `locate(AbstractChoice.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.choose("country", Country.class, country -> country.code().equals("DE"), "has code DE");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the choice field, inside this form
+    /// @param type the type the choice has to be of
+    /// @param predicate the check the choice has to pass
+    /// @param description what the predicate checks, completing "a Country that …"
+    /// @param <C> the type of the choice
+    /// @return this helper
+    /// @throws AssertionError if no choice field or several have the id, or as
+    ///     [#choose(Locator, Class, Predicate, String)]
+    /// @throws IllegalArgumentException if the description is blank
+    public <C> FormHelper choose(String field, Class<C> type, Predicate<? super C> predicate, String description) {
+        return choose(locate(AbstractChoice.class).withId(notNull(field, "field")), type, predicate, description);
+    }
+
     /// Replaces the selection of a multiple-choice field with exactly the given choices, as
     /// `FormTester.selectMultiple` does with their indexes. Without choices, it clears the
     /// selection.
@@ -227,6 +291,59 @@ public final class FormHelper {
     ///     [#chooseAll(Locator, Object...)]
     public FormHelper chooseAll(String field, Object... choices) {
         return chooseAll(locate(ListMultipleChoice.class).withId(notNull(field, "field")), choices);
+    }
+
+    /// Replaces the selection of a multiple-choice field with exactly the choices of a type that a
+    /// predicate accepts, as `FormTester.selectMultiple` does with their indexes. Use it for
+    /// choices that don't equal each other across requests, such as entities a
+    /// `LoadableDetachableModel` loads again. The description says what the predicate checks.
+    ///
+    /// ```java
+    /// form.chooseAll(locate(CheckBoxMultipleChoice.class).withId("roles"), Role.class,
+    ///     role -> role.canEdit(), "can edit");
+    /// ```
+    ///
+    /// @param field the locator of the multiple-choice field, inside this form
+    /// @param type the type the choices have to be of
+    /// @param predicate the check the choices have to pass
+    /// @param description what the predicate checks, completing "a Role that …"
+    /// @param <C> the type of the choices
+    /// @return this helper
+    /// @throws AssertionError also if the predicate accepts no choice; the message lists the choices
+    /// @throws IllegalArgumentException if the description is blank
+    public <C> FormHelper chooseAll(@SuppressWarnings("rawtypes") Locator<? extends ListMultipleChoice> field,
+            Class<C> type, Predicate<? super C> predicate, String description) {
+        notNull(field, "field");
+        var accepts = accepting(type, predicate, description);
+        requireCurrent();
+        var located = (ListMultipleChoice<?>) locateUsable(field);
+        var indexes = indexesOf(field, located, located.getChoices(), accepts).stream().mapToInt(Integer::intValue)
+            .toArray();
+        delegate(field, located, () -> formTester.selectMultiple(formRelativePath(located), indexes, true));
+        return this;
+    }
+
+    /// Replaces the selection of the multiple-choice field with a `wicket:id` with the choices of a
+    /// type that a predicate accepts, as [#chooseAll(Locator, Class, Predicate, String)] does with
+    /// `locate(ListMultipleChoice.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.chooseAll("roles", Role.class, role -> role.canEdit(), "can edit");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the multiple-choice field, inside this form
+    /// @param type the type the choices have to be of
+    /// @param predicate the check the choices have to pass
+    /// @param description what the predicate checks, completing "a Role that …"
+    /// @param <C> the type of the choices
+    /// @return this helper
+    /// @throws AssertionError if no multiple-choice field or several have the id, or as
+    ///     [#chooseAll(Locator, Class, Predicate, String)]
+    /// @throws IllegalArgumentException if the description is blank
+    public <C> FormHelper chooseAll(String field, Class<C> type, Predicate<? super C> predicate,
+            String description) {
+        return chooseAll(locate(ListMultipleChoice.class).withId(notNull(field, "field")), type, predicate,
+            description);
     }
 
     /// Checks a check box, as `FormTester.setValue` does with `true`.
@@ -414,7 +531,56 @@ public final class FormHelper {
             }
         }
         throw new AssertionError(prefix(field, located) + "the component has no choice " + Words.value(choice)
-            + typesIfDifferent(choice, choices) + listed(choices));
+            + typesIfDifferent(choice, choices) + listed(choices) + lookAlike(choice, choices));
+    }
+
+    /// The choices of a type that a predicate accepts, in the words of failure messages.
+    private record Accepting(Class<?> type, Predicate<Object> predicate, String description) {
+
+        boolean test(Object choice) {
+            return type.isInstance(choice) && predicate.test(choice);
+        }
+
+        /// `a Country that has code DE`
+        String phrase() {
+            return Words.withArticle(Words.className(type)) + " that " + description;
+        }
+    }
+
+    @SuppressWarnings("unchecked") // Accepting applies the predicate to choices of type C only
+    private static <C> Accepting accepting(Class<C> type, Predicate<? super C> predicate, String description) {
+        notNull(type, "type");
+        notNull(predicate, "predicate");
+        if (notNull(description, "description").isBlank()) {
+            throw new IllegalArgumentException("description must not be blank");
+        }
+        return new Accepting(type, (Predicate<Object>) predicate, description);
+    }
+
+    /// The indexes of the choices accepted, at least one.
+    private static List<Integer> indexesOf(Locator<?> field, Component located, List<?> choices,
+            Accepting accepts) {
+        var indexes = new ArrayList<Integer>();
+        for (var index = 0; index < choices.size(); index++) {
+            if (accepts.test(choices.get(index))) {
+                indexes.add(index);
+            }
+        }
+        if (indexes.isEmpty()) {
+            throw new AssertionError(prefix(field, located) + "the component has no choice that is "
+                + accepts.phrase() + "; its choices are " + listed(choices));
+        }
+        return indexes;
+    }
+
+    /// `; one of them shows the same …`, if a choice of the given choice's class shows as it does.
+    private static String lookAlike(Object choice, List<?> choices) {
+        var type = Words.namedClass(choice.getClass());
+        var shown = Words.value(choice);
+        var alike = choices.stream()
+            .anyMatch(each -> each != null && Words.namedClass(each.getClass()) == type && Words.value(each).equals(shown));
+        return alike ? "; one of them shows the same but isn't equal, so " + Words.className(type)
+            + " may not implement equals; choose by a predicate instead" : "";
     }
 
     /// `; its choices are `, or with the classes in between if none of the choices is of the
