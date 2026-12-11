@@ -4,8 +4,10 @@ import dev.jbaby.wicket.testkit.locator.Locator;
 import dev.jbaby.wicket.testkit.locator.Words;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -14,6 +16,7 @@ import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
 import org.apache.wicket.Page;
 import org.apache.wicket.feedback.ComponentFeedbackMessageFilter;
+import org.apache.wicket.feedback.FeedbackMessage;
 import org.apache.wicket.markup.html.basic.Label;
 import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
@@ -46,6 +49,10 @@ public final class WicketTestkit {
 
     /// How many matches a failure message lists, as the locator's own messages do.
     private static final int MAX_MATCHES = 10;
+
+    /// The levels a feedback assertion takes, with their names as
+    /// `FeedbackMessage.getLevelAsString()` gives them.
+    private static final Map<Integer, String> LEVELS = levels();
 
     private final WicketTester tester;
 
@@ -202,37 +209,87 @@ public final class WicketTestkit {
         delegate(component, located, () -> tester.assertModelValue(located.getPageRelativePath(), expected));
     }
 
-    /// Asserts the messages a feedback panel shows, as `WicketTester.assertFeedback` does.
+    /// Asserts the messages a feedback panel shows and their level: exactly the given messages,
+    /// in any order, as `WicketTester.assertFeedback` compares them, and every one of them at the
+    /// level. A message at another level fails, so "Order saved." shown as an error doesn't pass
+    /// as info.
     ///
     /// ```java
-    /// kit.assertFeedback(locate(FeedbackPanel.class), "Customer is required.");
+    /// import static org.apache.wicket.feedback.FeedbackMessage.SUCCESS;
+    ///
+    /// kit.assertFeedback(locate(FeedbackPanel.class), SUCCESS, "Order saved.");
+    /// ```
+    ///
+    /// The panel's messages are the ones it shows, so a `FencedFeedbackPanel` counts only those
+    /// inside its fence.
+    ///
+    /// @param panel the locator of the feedback panel
+    /// @param level the level, one of `FeedbackMessage.DEBUG`, `INFO`, `SUCCESS`, `WARNING`,
+    ///     `ERROR` and `FATAL`
+    /// @param expectedMessages every message the panel should show, at least one
+    /// @throws IllegalArgumentException if the level is none of these or there are no messages;
+    ///     use [#assertNoFeedback(Locator)] to assert that there are none
+    public void assertFeedback(Locator<? extends FeedbackPanel> panel, int level,
+            Serializable... expectedMessages) {
+        notNull(panel, "panel");
+        requireLevelAndMessages(level, notNull(expectedMessages, "expectedMessages"), "assertNoFeedback(panel)");
+        var located = (FeedbackPanel) locateVisible(panel);
+        delegate(panel, located, () -> tester.assertFeedback(located.getPageRelativePath(), expectedMessages));
+        requireAtLevel(panel, located, level, located.getFeedbackMessagesModel().getObject());
+    }
+
+    /// Asserts that a feedback panel shows no messages, at any level, as `WicketTester.assertFeedback`
+    /// does without messages.
+    ///
+    /// ```java
+    /// kit.assertNoFeedback(locate(FeedbackPanel.class));
     /// ```
     ///
     /// @param panel the locator of the feedback panel
-    /// @param expectedMessages every message the panel should show, in any order
-    public void assertFeedback(Locator<? extends FeedbackPanel> panel,
-            Serializable... expectedMessages) {
-        notNull(expectedMessages, "expectedMessages");
+    public void assertNoFeedback(Locator<? extends FeedbackPanel> panel) {
         var located = locateVisible(notNull(panel, "panel"));
-        delegate(panel, located, () -> tester.assertFeedback(located.getPageRelativePath(), expectedMessages));
+        delegate(panel, located, () -> tester.assertFeedback(located.getPageRelativePath()));
     }
 
-    /// Asserts the feedback messages of one component, such as a form field, as
-    /// `WicketTester.assertFeedbackMessages` does with a `ComponentFeedbackMessageFilter` for it.
+    /// Asserts the feedback messages of one component, such as a form field, and their level:
+    /// exactly the given messages, in any order, as `WicketTester.assertFeedbackMessages` does with
+    /// a `ComponentFeedbackMessageFilter` for it, and every one of them at the level.
     ///
     /// ```java
-    /// kit.assertFeedbackOn(locate(TextField.class).withId("customer"), "'Customer' is required.");
-    /// kit.assertFeedbackOn(locate(TextField.class).withId("country"));
+    /// import static org.apache.wicket.feedback.FeedbackMessage.ERROR;
+    ///
+    /// kit.assertFeedbackOn(locate(TextField.class).withId("customer"), ERROR, "'Customer' is required.");
     /// ```
     ///
     /// @param component the locator of the component
-    /// @param expectedMessages every message the component should have, in any order; none
-    ///     asserts that it has no messages
-    public void assertFeedbackOn(Locator<?> component, Serializable... expectedMessages) {
-        notNull(expectedMessages, "expectedMessages");
+    /// @param level the level, one of `FeedbackMessage.DEBUG`, `INFO`, `SUCCESS`, `WARNING`,
+    ///     `ERROR` and `FATAL`
+    /// @param expectedMessages every message the component should have, at least one
+    /// @throws IllegalArgumentException if the level is none of these or there are no messages;
+    ///     use [#assertNoFeedbackOn(Locator)] to assert that there are none
+    public void assertFeedbackOn(Locator<?> component, int level, Serializable... expectedMessages) {
+        notNull(component, "component");
+        requireLevelAndMessages(level, notNull(expectedMessages, "expectedMessages"),
+            "assertNoFeedbackOn(component)");
+        var located = locate(component);
+        var filter = new ComponentFeedbackMessageFilter(located);
+        delegate(component, located, () -> tester.assertFeedbackMessages(filter, expectedMessages));
+        requireAtLevel(component, located, level, tester.getFeedbackMessages(filter));
+    }
+
+    /// Asserts that a component, such as a form field, has no feedback messages, at any level, as
+    /// `WicketTester.assertFeedbackMessages` does without messages, with a
+    /// `ComponentFeedbackMessageFilter` for it.
+    ///
+    /// ```java
+    /// kit.assertNoFeedbackOn(locate(TextField.class).withId("country"));
+    /// ```
+    ///
+    /// @param component the locator of the component
+    public void assertNoFeedbackOn(Locator<?> component) {
         var located = locate(notNull(component, "component"));
         delegate(component, located,
-            () -> tester.assertFeedbackMessages(new ComponentFeedbackMessageFilter(located), expectedMessages));
+            () -> tester.assertFeedbackMessages(new ComponentFeedbackMessageFilter(located)));
     }
 
     /// Asserts that the last Ajax response rendered a component, as
@@ -401,6 +458,33 @@ public final class WicketTestkit {
         return text == null ? "" : text;
     }
 
+    /// Fails unless the level is one of [#LEVELS] and there is a message.
+    private static void requireLevelAndMessages(int level, Serializable[] expectedMessages, String instead) {
+        if (!LEVELS.containsKey(level)) {
+            var names = new ArrayList<>(LEVELS.values());
+            var last = names.remove(names.size() - 1);
+            throw new IllegalArgumentException("level must be one of FeedbackMessage's " + String.join(", ", names)
+                + " or " + last + ", but was " + level);
+        }
+        if (expectedMessages.length == 0) {
+            throw new IllegalArgumentException(
+                "expectedMessages must not be empty; to assert that there are none, use " + instead);
+        }
+    }
+
+    /// Fails if any of the messages has another level than the given one.
+    private static void requireAtLevel(Locator<?> locator, Component component, int level,
+            List<FeedbackMessage> messages) {
+        var others = messages.stream()
+            .filter(message -> message.getLevel() != level)
+            .map(message -> message.getLevelAsString() + " " + Words.value(message.getMessage()))
+            .toList();
+        if (!others.isEmpty()) {
+            throw new AssertionError(prefix(locator, component) + "expected only " + LEVELS.get(level)
+                + " messages, but found " + String.join(", ", others));
+        }
+    }
+
     /// The page the tester rendered last.
     private Page page() {
         var page = tester.getLastRenderedPage();
@@ -472,6 +556,17 @@ public final class WicketTestkit {
     /// The locator's description and the component's path, to start a failure message with.
     static String prefix(Locator<?> locator, Component component) {
         return locator + " (at " + component.getPageRelativePath() + "): ";
+    }
+
+    private static Map<Integer, String> levels() {
+        var levels = new LinkedHashMap<Integer, String>();
+        levels.put(FeedbackMessage.DEBUG, "DEBUG");
+        levels.put(FeedbackMessage.INFO, "INFO");
+        levels.put(FeedbackMessage.SUCCESS, "SUCCESS");
+        levels.put(FeedbackMessage.WARNING, "WARNING");
+        levels.put(FeedbackMessage.ERROR, "ERROR");
+        levels.put(FeedbackMessage.FATAL, "FATAL");
+        return Collections.unmodifiableMap(levels);
     }
 
     static <V> V notNull(V value, String parameter) {

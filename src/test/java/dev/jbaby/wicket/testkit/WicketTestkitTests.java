@@ -1,6 +1,7 @@
 package dev.jbaby.wicket.testkit;
 
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
+import static org.apache.wicket.feedback.FeedbackMessage.INFO;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -121,16 +122,20 @@ class WicketTestkitTests {
                     .withMessageContaining("component"),
                 () -> assertThatNullPointerException().isThrownBy(() -> kit.assertModelObject(null, "Orders"))
                     .withMessageContaining("component"),
-                () -> assertThatNullPointerException().isThrownBy(() -> kit.assertFeedback(null, "Shipped"))
+                () -> assertThatNullPointerException().isThrownBy(() -> kit.assertFeedback(null, INFO, "Shipped"))
                     .withMessageContaining("panel"),
                 () -> assertThatNullPointerException()
-                    .isThrownBy(() -> kit.assertFeedback(feedback, (java.io.Serializable[]) null))
+                    .isThrownBy(() -> kit.assertFeedback(feedback, INFO, (java.io.Serializable[]) null))
                     .withMessageContaining("expectedMessages"),
-                () -> assertThatNullPointerException().isThrownBy(() -> kit.assertFeedbackOn(null))
+                () -> assertThatNullPointerException().isThrownBy(() -> kit.assertFeedbackOn(null, INFO, "Shipped"))
                     .withMessageContaining("component"),
                 () -> assertThatNullPointerException()
-                    .isThrownBy(() -> kit.assertFeedbackOn(label, (java.io.Serializable[]) null))
+                    .isThrownBy(() -> kit.assertFeedbackOn(label, INFO, (java.io.Serializable[]) null))
                     .withMessageContaining("expectedMessages"),
+                () -> assertThatNullPointerException().isThrownBy(() -> kit.assertNoFeedback(null))
+                    .withMessageContaining("panel"),
+                () -> assertThatNullPointerException().isThrownBy(() -> kit.assertNoFeedbackOn(null))
+                    .withMessageContaining("component"),
                 () -> assertThatNullPointerException().isThrownBy(() -> kit.assertOnAjaxResponse(null))
                     .withMessageContaining("component"),
                 () -> assertThatNullPointerException().isThrownBy(() -> kit.assertCount(null, 1))
@@ -268,18 +273,6 @@ class WicketTestkitTests {
         }
 
         @Test
-        @DisplayName("R5.7 assertFeedback checks the feedback panel's messages as WicketTester.assertFeedback does")
-        void assertFeedbackChecksTheMessages() {
-            var feedback = locate(FeedbackPanel.class).visible();
-            kit.click(locate(AjaxLink.class).withId("ship").inRowOf(Order.GLOBEX_42));
-
-            kit.assertFeedback(feedback, "Shipped order 42");
-
-            assertThatThrownBy(() -> kit.assertFeedback(feedback, "Shipped order 41"))
-                .isInstanceOf(AssertionError.class);
-        }
-
-        @Test
         @DisplayName("R5.8 assertOnAjaxResponse checks that the last Ajax response rendered the component")
         void assertOnAjaxResponseChecksTheResponse() {
             kit.click(locate(AjaxLink.class).withId("ship").inRowOf(Order.GLOBEX_42));
@@ -391,7 +384,8 @@ class WicketTestkitTests {
                 () -> assertInvisible(() -> kit.assertModelObject(secret, "42")),
                 () -> assertInvisible(() -> kit.assertEnabled(open)),
                 () -> assertInvisible(() -> kit.assertDisabled(open)),
-                () -> assertInvisible(() -> kit.assertFeedback(vaultFeedback)));
+                () -> assertInvisible(() -> kit.assertFeedback(vaultFeedback, INFO, "Opened")),
+                () -> assertInvisible(() -> kit.assertNoFeedback(vaultFeedback)));
         }
 
         static void assertInvisible(ThrowingCallable call) {

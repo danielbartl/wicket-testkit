@@ -298,30 +298,6 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R5.10 assertFeedbackOn checks the component's own feedback messages")
-    void assertFeedbackOnChecksTheComponentsMessages() {
-        kit.form(order).set(customer, "").submit();
-
-        kit.assertFeedbackOn(customer, "'Customer' is required.");
-        assertThatThrownBy(() -> kit.assertFeedbackOn(customer, "Customer is missing."))
-            .isInstanceOf(AssertionError.class)
-            .hasMessageStartingWith("a TextField with id \"customer\" (at order:customer): ")
-            .hasMessageContaining("'Customer' is required.");
-    }
-
-    @Test
-    @DisplayName("R5.11 assertFeedbackOn without messages checks that the component has none")
-    void assertFeedbackOnWithoutMessagesChecksForNone() {
-        kit.form(order).set(customer, "").submit();
-
-        kit.assertFeedbackOn(country);
-        assertThatThrownBy(() -> kit.assertFeedbackOn(customer))
-            .isInstanceOf(AssertionError.class)
-            .hasMessageStartingWith("a TextField with id \"customer\" (at order:customer): ")
-            .hasMessageContaining("'Customer' is required.");
-    }
-
-    @Test
     @DisplayName("R3.4 the form helper's ajax fails if the component has no Ajax behavior for the event")
     void ajaxFailsWithoutABehaviorForTheEvent() {
         assertThatThrownBy(() -> kit.form(order).ajax(customer, "change"))

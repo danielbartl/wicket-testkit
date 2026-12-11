@@ -24,7 +24,8 @@
 ///   `FormHelper.ajax`, `FormHelper.submit`, and `FormHelper.formTester` for anything else)
 /// - `assert`: assert about one component (`WicketTestkit.assertLabel`, `assertVisible`,
 ///   `assertInvisible`, `assertEnabled`, `assertDisabled`, `assertModelObject`,
-///   `assertFeedback`, `assertFeedbackOn`, `assertOnAjaxResponse`)
+///   `assertFeedback`, `assertFeedbackOn`, `assertNoFeedback`, `assertNoFeedbackOn`,
+///   `assertOnAjaxResponse`)
 /// - `count`: assert how many components match (`WicketTestkit.assertCount`)
 /// - `assert-rows`: compare a repeater's rows with an example table (`WicketTestkit.assertRows`)
 /// - `get-path`: the page-relative path, for any WicketTester method the testkit doesn't wrap
@@ -49,6 +50,12 @@
 ///   as a browser shows it.
 /// - **row**, for `assertRows`: a direct child of the located repeater, such as a `ListItem` of
 ///   a `ListView` or a child of a `RepeatingView`.
+/// - **level**: a feedback message's level, one of `FeedbackMessage.DEBUG`, `INFO`, `SUCCESS`,
+///   `WARNING`, `ERROR` and `FATAL`, compared exactly, as `ExactLevelFeedbackMessageFilter`
+///   does: `ERROR` doesn't include `FATAL`.
+/// - **shown messages**: the messages in a feedback panel's feedback messages model
+///   (`FeedbackPanel.getFeedbackMessagesModel()`), as `WicketTester.assertFeedback` reads them,
+///   so the fence of a `FencedFeedbackPanel` counts.
 ///
 /// Description, path, root and the failure messages of a locator are defined in
 /// `dev.jbaby.wicket.testkit.locator`.
@@ -163,20 +170,31 @@
 ///   is not enabled in hierarchy, as `WicketTester.assertDisabled` does.
 /// - R5.6 — When `assertModelObject` is called, the testkit shall check the located component's
 ///   model object as `WicketTester.assertModelValue` does.
-/// - R5.7 — When `assertFeedback` is called, the testkit shall check that the located feedback
-///   panel shows the given messages, as `WicketTester.assertFeedback` does.
+/// - R5.7 — When `assertFeedback` is called with a level and messages, the testkit shall check
+///   that the located feedback panel's shown messages are exactly the given messages, in any
+///   order, as `WicketTester.assertFeedback` does, and that each of them has the given level.
+///   _(why: a message at the wrong level is a different message to the user; "Order saved."
+///   shown as an error must fail)_
 /// - R5.8 — When `assertOnAjaxResponse` is called, the testkit shall check that the last Ajax
 ///   response rendered the located component, as `WicketTester.assertComponentOnAjaxResponse`
 ///   does.
 /// - R5.9 — When `assertModelObject` is given `null`, the testkit shall check that the located
 ///   component's model object is `null`.
 ///   _(why: a test can then assert that a field was cleared)_
-/// - R5.10 — When `assertFeedbackOn` is called with messages, the testkit shall check that the
-///   located component has exactly those feedback messages, in any order, as
+/// - R5.10 — When `assertFeedbackOn` is called with a level and messages, the testkit shall
+///   check that the located component has exactly the given feedback messages, in any order, as
 ///   `WicketTester.assertFeedbackMessages` does with a `ComponentFeedbackMessageFilter` for the
-///   component.
-/// - R5.11 — When `assertFeedbackOn` is called without messages, the testkit shall check that
-///   the located component has no feedback messages.
+///   component, and that each of them has the given level.
+/// - R5.11 — When `assertNoFeedbackOn` is called, the testkit shall check that the located
+///   component has no feedback messages, at any level.
+/// - R5.12 — When `assertNoFeedback` is called, the testkit shall check that the located
+///   feedback panel has no shown messages, at any level.
+/// - R5.13 — If `assertFeedback` or `assertFeedbackOn` is given a level that is not one of the
+///   levels, then it shall throw an `IllegalArgumentException` that names the levels.
+/// - R5.14 — If `assertFeedback` or `assertFeedbackOn` is given no messages, then it shall throw
+///   an `IllegalArgumentException` that names `assertNoFeedback` or `assertNoFeedbackOn`.
+///   _(why: no messages are the same at every level, so asking for none at one level would
+///   mislead)_
 ///
 /// ### R6: Count
 /// - R6.1 — When `assertCount` is called and exactly the given number of components match, the
@@ -196,7 +214,8 @@
 /// - R7.3 — If the located component is not visible in hierarchy, then `click`, `ajax`, `form`,
 ///   `set`, `select`, `choose`, `chooseAll`, `check`, `uncheck`, the form helper's `ajax`,
 ///   `submit` with a button, `assertRows`, `assertLabel`,
-///   `assertModelObject`, `assertEnabled`, `assertDisabled` and `assertFeedback` shall throw an
+///   `assertModelObject`, `assertEnabled`, `assertDisabled`, `assertFeedback` and
+///   `assertNoFeedback` shall throw an
 ///   `AssertionError` whose message is the prefix followed by
 ///   `the component is not visible in hierarchy`.
 ///   _(why: WicketTester looks these components up as visible only, and fails with a
@@ -205,6 +224,13 @@
 ///   the testkit shall throw an `AssertionFailedError` with the message of R7.1 and the same
 ///   expected and actual values.
 ///   _(why: IDEs then offer their expected/actual diff; opentest4j comes with wicket-tester)_
+/// - R7.5 — If `assertFeedback` or `assertFeedbackOn` finds exactly the given messages but some
+///   of them at another level, then it shall throw an `AssertionError` whose message is the
+///   prefix followed by `expected only <level> messages, but found ` and, separated by `, `,
+///   each such message as `<level> <message>`, with levels as `FeedbackMessage.getLevelAsString()`
+///   names them and messages written as the locator writes values (its R6.3).
+///   _(why: the texts are compared first, as WicketTester does, so a different text fails with
+///   WicketTester's own message and R7.4 keeps its diff)_
 ///
 /// ### R8: Hand over to code the testkit doesn't wrap
 /// - R8.1 — When `pathOf` is called, the testkit shall return the located component's
