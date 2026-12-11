@@ -242,6 +242,7 @@ tester.clickLink("orders:1:ship");
 
 // after: say what you mean
 var kit = WicketTestkit.of(tester);
+var globex = new Order(42, "Globex");
 
 kit.assertLabel(locate(Label.class).withId("customer")
     .inRowOf(globex), "Globex");
@@ -293,8 +294,8 @@ kit.click(locate(AjaxLink.class).withId("ship").inRowOf(globex));</code></pre>
       <div class="section-head">
         <p class="eyebrow">How it works</p>
         <h2 id="how-title">Locate, resolve, act.</h2>
-        <p>A thin layer over WicketTester. Every method finds exactly one component and hands it to the WicketTester
-          method you know, so Wicket&#8217;s behaviour stays exactly as it is.</p>
+        <p>Keep your WicketTester. If you fire an Ajax event that no behavior handles, the testkit fails the
+          test and tells you which component and event to check.</p>
       </div>
       <ol class="steps">
         <li>
@@ -302,23 +303,22 @@ kit.click(locate(AjaxLink.class).withId("ship").inRowOf(globex));</code></pre>
           <p>A <code>Locator</code> starts with a type and narrows down: id, label, model object, visible, enabled,
             inside another component, in the row of an element, or any predicate. It is immutable, so page objects can
             keep it, refine it and name it.</p>
-          <div class="code"><pre><code data-lang="java">locate(Label.class)
+          <div class="code"><pre><code data-lang="java">var customer = locate(Label.class)
     .withId("customer")
-    .inRowOf(order)</code></pre></div>
+    .inRowOf(order);</code></pre></div>
         </li>
         <li>
-          <h3>Resolve exactly one</h3>
-          <p>On the page the tester rendered last. If nothing or several components match, you get an
-            <code>AssertionError</code> that says what was searched, what was found, and which components almost
-            matched.</p>
+          <h3>Resolve the locator</h3>
+          <p>Actions and most assertions look for one match on the last rendered page. Use <code>one</code>
+            to get that component yourself or <code>all</code> to get every match.</p>
           <div class="code"><pre><code data-lang="java">Label label = kit.one(customer);
 List&lt;Label&gt; all = customer.all(page);</code></pre></div>
         </li>
         <li>
           <h3>Act through WicketTester</h3>
-          <p><code>click</code> is <code>clickLink</code>, <code>ajax</code> is <code>executeAjaxEvent</code>,
-            <code>form</code> is a <code>FormTester</code>, <code>assertLabel</code> is <code>assertLabel</code>.
-            Nothing is re-implemented, and your tester stays usable as before.</p>
+          <p><code>click</code> calls <code>clickLink</code> and <code>ajax</code> calls
+            <code>executeAjaxEvent</code>. If a WicketTester assertion fails, you see the locator and the
+            component path alongside the original failure.</p>
           <div class="code"><pre><code data-lang="java">kit.click(ship);
 kit.assertLabel(status, "shipped");
 kit.assertOnAjaxResponse(status);</code></pre></div>
@@ -338,8 +338,8 @@ kit.assertOnAjaxResponse(status);</code></pre></div>
             and what differs. A component of another type, or a hidden one, comes first.</li>
           <li><strong>Nothing close?</strong> Then you see the components of the right type, closest first, with
             everything that differs.</li>
-          <li><strong>Several matches.</strong> Every path, and the refinement that picks one, checked against the
-            page and ready to paste.</li>
+          <li><strong>Several matches.</strong> See up to ten matching paths and
+            <a href="guide.html#messages-several">suggestions for narrowing the search</a> when available.</li>
           <li><strong>In your words.</strong> Name a locator, <code>named("the Ship button of order 42")</code>, and its
             failures start with that name.</li>
           <li><strong>Context for WicketTester&#8217;s failures.</strong> The locator and the component&#8217;s path go in
@@ -375,21 +375,21 @@ To pick one, add:
     <div class="wrap split">
       <div class="section-head">
         <p class="eyebrow">Forms</p>
-        <h2 id="forms-title">Fill in forms by field, not by form-relative path.</h2>
+        <h2 id="forms-title">Fill in forms by field.</h2>
         <p><code>kit.form(…)</code> wraps a <code>FormTester</code> and finds fields and buttons inside that form,
           however deep they are nested.</p>
         <ul class="points">
-          <li><strong>Ajax included.</strong> Submitting through an <code>AjaxButton</code> uses Ajax, and the form
-            helper&#8217;s <code>ajax</code> sends the values set so far, so an updating behavior sees the new
-            input.</li>
-          <li><strong>By <code>wicket:id</code>.</strong> Each method says what kind of component it acts on, so inside
-            a form an id is enough. A locator still works where it says more.</li>
-          <li><strong>By value, not position.</strong> <code>choose</code> selects the choice that equals yours, from a
-            drop-down or a radio group, so reordered choices don&#8217;t break the test. Entities are chosen by a
-            predicate; <code>chooseMultiple</code>, <code>check</code> and <code>uncheck</code> cover the rest.</li>
-          <li><strong>No silent losses.</strong> A disabled or hidden field fails instead of dropping your value.</li>
-          <li><strong>Step by step.</strong> Within one request, <code>kit.form(…)</code> returns the same helper, so a
-            page object can fill a form across several methods.</li>
+          <li><strong>By id or label.</strong> Pass a <code>wicket:id</code> or a locator. Trying to fill a hidden
+            or disabled field fails immediately.</li>
+          <li><strong>By value.</strong> Select an option by equality or a predicate, so reordering the choices
+            keeps the test working.</li>
+          <li><strong>Ajax included.</strong> Submit through an <code>AjaxButton</code> or fire a field&#8217;s
+            <code>change</code> event with the values entered so far.</li>
+          <li><strong>Step by step.</strong> Repeated calls to <code>kit.form("order")</code> on the same kit
+            keep your input until the next request.</li>
+          <li><strong>0.3.1 (unreleased).</strong> Page objects wrapping the same tester
+            <a href="guide.html#forms-requests">share one helper per form and request</a>. If two forms share an
+            input name, opening the second helper fails before it can overwrite the first form&#8217;s input.</li>
         </ul>
       </div>
       <div class="code">
@@ -423,7 +423,8 @@ kit.form("order").choose("country", "Switzerland").ajax("country", "change");</c
           like the requirement they prove.</p>
         <div class="code">
           <div class="bar"><span class="name">ShippingTest.java</span></div>
-          <pre><code data-lang="java">ordersPage.rowOf(globex).ship();
+          <pre><code data-lang="java">var globex = new Order(42, "Globex");
+ordersPage.rowOf(globex).ship();
 ordersPage.rowOf(globex).assertStatus("shipped");</code></pre>
         </div>
       </div>
@@ -508,8 +509,11 @@ but was:
         <h2 id="install-title">One test dependency.</h2>
         <p>wicket-testkit uses the <code>wicket-core</code> and <code>wicket-tester</code> your project already has,
           so your Wicket version wins. Wicket 11 on Java 21 or newer; for Wicket 10, use 0.2.0.</p>
-        <p class="status-note">Latest release: 0.3.0, on
+        <p class="status-note">The latest release is 0.3.0 on
           <a href="https://central.sonatype.com/artifact/dev.jbaby/wicket-testkit">Maven Central</a>.</p>
+        <p>The first test assumes your <code>OrdersPage</code> has a label with the id <code>title</code>.
+          The <a href="guide.html#start">getting started example</a> takes the next step and checks an Ajax update
+          in a specific row.</p>
       </div>
       <div>
         <div class="tabbed" data-tabs>
@@ -540,14 +544,25 @@ but was:
           <pre><code data-lang="java">import static dev.jbaby.wicket.testkit.locator.Locator.locate;
 
 import dev.jbaby.wicket.testkit.WicketTestkit;
+import org.apache.wicket.markup.html.basic.Label;
+import org.apache.wicket.util.tester.WicketTester;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 
 class OrdersPageTest {
 
-    WicketTester tester = new WicketTester(new MyApplication());
-    WicketTestkit kit = WicketTestkit.of(tester);
+    private final WicketTester tester = new WicketTester();
+
+    @AfterEach
+    void tearDown() {
+        tester.destroy();
+    }
 
     @Test
     void givenOrders_whenOpeningThePage_thenTheTitleSaysOrders() {
+        // given
+        var kit = WicketTestkit.of(tester);
+
         // when
         tester.startPage(OrdersPage.class);
 
@@ -567,9 +582,9 @@ class OrdersPageTest {
         <h2 id="limits-title">What to know.</h2>
       </div>
       <ul class="limits">
-        <li><strong>Exactly one, always.</strong> Actions and assertions need exactly one match. Narrow with
-          <code>visible()</code>, <code>inside</code> or <code>inRowOf</code>; use <code>assertCount</code> for
-          &#8220;none&#8221;.</li>
+        <li><strong>Exactly one by default.</strong> Narrow the search with <code>visible()</code>,
+          <code>inside</code> or <code>inRowOf</code>. Use <code>assertCount</code> to check how many match,
+          including zero.</li>
         <li><strong>The last rendered page.</strong> Locators are resolved against the page the tester rendered last.
           To search a part of it, use <code>inside</code>.</li>
         <li><strong>Rows are list items.</strong> <code>inRowOf</code> covers <code>ListView</code>,
