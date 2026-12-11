@@ -214,16 +214,17 @@ class FormHelperTests {
             call("set", form -> form.set(locate(TextField.class).withId("note"), "fragile")),
             call("choose", form -> form.choose(region, "Germany")),
             call("choose by predicate", form -> form.choose(region, String.class, "Germany"::equals, "is Germany")),
-            call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("services"), "tracking")),
-            call("chooseAll by predicate",
-                form -> form.chooseAll("services", String.class, "tracking"::equals, "is tracking")),
+            call("chooseMultiple",
+                form -> form.chooseMultiple(locate(ListMultipleChoice.class).withId("services"), "tracking")),
+            call("chooseMultiple by predicate",
+                form -> form.chooseMultiple("services", String.class, "tracking"::equals, "is tracking")),
             call("check", form -> form.check(insured)),
             call("uncheck", form -> form.uncheck(insured)));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("callsOnDisabledFields")
-    @DisplayName("R4.8 set, select, choose, chooseAll, check and uncheck fail on a field that is not enabled in hierarchy")
+    @DisplayName("R4.8 set, choose, chooseMultiple, check and uncheck fail on a field that is not enabled in hierarchy")
     void givenAFieldInADisabledContainer_whenFillingItIn_thenTheFailureSaysItIsNotEnabled(Consumer<FormHelper> call) {
         // given
         var onDisabledField = call;
@@ -381,13 +382,13 @@ class FormHelperTests {
                 "): the component has no choice 13; its choices are 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, and 2 more"),
             call("a field without choices", form -> form.choose(locate(DropDownChoice.class).withId("slot"), "morning"),
                 "): the component has no choice \"morning\"; its choices are none"),
-            call("chooseAll with one unknown choice", form -> form.chooseAll(extras, "tracking", "gift card"),
+            call("chooseMultiple with one unknown choice", form -> form.chooseMultiple(extras, "tracking", "gift card"),
                 "): the component has no choice \"gift card\"; its choices are \"insurance\", \"tracking\", \"signature\""));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("unknownChoices")
-    @DisplayName("R4.15 choose and chooseAll list at most 10 choices, or say there are none")
+    @DisplayName("R4.15 choose and chooseMultiple list at most 10 choices, or say there are none")
     void givenAChoiceTheFieldDoesNotHave_whenChoosingIt_thenTheFailureListsTheChoices(Consumer<FormHelper> call,
             String expectedEnding) {
         // given
@@ -401,26 +402,26 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.16 chooseAll replaces the selection with exactly the given choices")
+    @DisplayName("R4.16 chooseMultiple replaces the selection with exactly the given choices")
     void givenTrackingSelected_whenChoosingSignatureAndInsurance_thenOnlyThoseTwoAreSelected() {
         // given
         var form = kit.form(order);
 
         // when
-        form.chooseAll(extras, "signature", "insurance").submit();
+        form.chooseMultiple(extras, "signature", "insurance").submit();
 
         // then
         assertThat(selected(extras)).containsExactlyInAnyOrder("insurance", "signature");
     }
 
     @Test
-    @DisplayName("R4.17 chooseAll without choices clears the selection")
+    @DisplayName("R4.17 chooseMultiple without choices clears the selection")
     void givenTrackingSelected_whenChoosingNothing_thenNothingIsSelected() {
         // given
         var form = kit.form(order);
 
         // when
-        form.chooseAll(extras).submit();
+        form.chooseMultiple(extras).submit();
 
         // then
         assertThat(selected(extras)).isEmpty();
@@ -540,13 +541,13 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.22 chooseAll takes the field's wicket:id")
+    @DisplayName("R4.22 chooseMultiple takes the field's wicket:id")
     void givenTheExtrasFieldsId_whenChoosingSignatureAndInsurance_thenOnlyThoseTwoAreSelected() {
         // given
         var form = kit.form("order");
 
         // when
-        form.chooseAll("extras", "signature", "insurance").submit();
+        form.chooseMultiple("extras", "signature", "insurance").submit();
 
         // then
         assertThat(selected(extras)).containsExactlyInAnyOrder("insurance", "signature");
@@ -738,28 +739,30 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.25 chooseAll with a predicate selects exactly the choices that it accepts")
+    @DisplayName("R4.25 chooseMultiple with a predicate selects exactly the choices that it accepts")
     void givenRolesThatEqualOnlyThemselves_whenChoosingAllThatCanEdit_thenAdminAndEditorAreSubmitted() {
         // given
         tester.startPage(MembershipPage.class);
         var form = kit.form("member");
 
         // when
-        form.chooseAll("roles", Role.class, role -> !role.name().equals("viewer"), "can edit").submit();
+        form.chooseMultiple("roles", Role.class, role -> !role.name().equals("viewer"), "can edit").submit();
 
         // then
         tester.assertLabel("result", "nowhere as admin, editor");
     }
 
     @Test
-    @DisplayName("R4.25 chooseAll with a predicate replaces the selection")
+    @DisplayName("R4.25 chooseMultiple with a predicate replaces the selection")
     void givenAdminAndEditorSelected_whenChoosingAllViewers_thenOnlyTheViewerIsSubmitted() {
         // given
         tester.startPage(MembershipPage.class);
-        kit.form("member").chooseAll("roles", Role.class, role -> !role.name().equals("viewer"), "can edit").submit();
+        kit.form("member")
+            .chooseMultiple("roles", Role.class, role -> !role.name().equals("viewer"), "can edit")
+            .submit();
 
         // when
-        kit.form("member").chooseAll(locate(CheckBoxMultipleChoice.class).withId("roles"), Role.class,
+        kit.form("member").chooseMultiple(locate(CheckBoxMultipleChoice.class).withId("roles"), Role.class,
             role -> role.name().equals("viewer"), "is the viewer").submit();
 
         // then
@@ -767,7 +770,7 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.26 chooseAll fails if its predicate accepts no choice, and lists the choices")
+    @DisplayName("R4.26 chooseMultiple fails if its predicate accepts no choice, and lists the choices")
     void givenNoOwnerRole_whenChoosingAllOwners_thenTheFailureListsTheRoles() {
         // given
         tester.startPage(MembershipPage.class);
@@ -775,7 +778,7 @@ class FormHelperTests {
 
         // when
         var failure = catchThrowable(
-            () -> form.chooseAll("roles", Role.class, role -> role.name().equals("owner"), "is the owner"));
+            () -> form.chooseMultiple("roles", Role.class, role -> role.name().equals("owner"), "is the owner"));
 
         // then
         assertThat(failure)
@@ -803,14 +806,14 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.27 chooseAll says when a choice shows the same as a given one but isn't equal")
-    void givenARoleOfTheTestsOwn_whenChoosingAllOfIt_thenTheFailureSaysRoleMayNotImplementEquals() {
+    @DisplayName("R4.27 chooseMultiple says when a choice shows the same as a given one but isn't equal")
+    void givenARoleOfTheTestsOwn_whenChoosingItAmongTheRoles_thenTheFailureSaysRoleMayNotImplementEquals() {
         // given
         tester.startPage(MembershipPage.class);
         var admin = new Role("admin");
 
         // when
-        var failure = catchThrowable(() -> kit.form("member").chooseAll("roles", admin));
+        var failure = catchThrowable(() -> kit.form("member").chooseMultiple("roles", admin));
 
         // then
         assertThat(failure)
@@ -837,13 +840,13 @@ class FormHelperTests {
 
     @ParameterizedTest(name = "\"{0}\"")
     @ValueSource(strings = {"", "  "})
-    @DisplayName("R4.28 chooseAll with a blank description throws an IllegalArgumentException")
-    void givenABlankDescription_whenChoosingAllByPredicate_thenAnIllegalArgumentExceptionIsThrown(String blank) {
+    @DisplayName("R4.28 chooseMultiple with a blank description throws an IllegalArgumentException")
+    void givenABlankDescription_whenChoosingMultipleByPredicate_thenAnIllegalArgumentExceptionIsThrown(String blank) {
         // given
         var form = kit.form(order);
 
         // when
-        var failure = catchThrowable(() -> form.chooseAll(extras, String.class, "tracking"::equals, blank));
+        var failure = catchThrowable(() -> form.chooseMultiple(extras, String.class, "tracking"::equals, blank));
 
         // then
         assertThat(failure).isExactlyInstanceOf(IllegalArgumentException.class)
@@ -910,42 +913,42 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.30 chooseAll checks the checks of a CheckGroup whose model objects are the choices")
+    @DisplayName("R4.30 chooseMultiple checks the checks of a CheckGroup whose model objects are the choices")
     void givenTheExtrasGroup_whenChoosingTrackingAndInsurance_thenBothAreSubmitted() {
         // given
         tester.startPage(ShippingPage.class);
         var form = kit.form("shipping");
 
         // when
-        form.chooseAll("extras", "tracking", "insurance").submit();
+        form.chooseMultiple("extras", "tracking", "insurance").submit();
 
         // then
         tester.assertLabel("result", "no speed with insurance, tracking");
     }
 
     @Test
-    @DisplayName("R4.30 chooseAll replaces the selection of a CheckGroup")
-    void givenTrackingChecked_whenChoosingAllOfInsurance_thenOnlyInsuranceIsSubmitted() {
+    @DisplayName("R4.30 chooseMultiple replaces the selection of a CheckGroup")
+    void givenTrackingChecked_whenChoosingOnlyInsurance_thenOnlyInsuranceIsSubmitted() {
         // given
         tester.startPage(ShippingPage.class);
-        kit.form("shipping").chooseAll("extras", "tracking").submit();
+        kit.form("shipping").chooseMultiple("extras", "tracking").submit();
 
         // when
-        kit.form("shipping").chooseAll("extras", "insurance").submit();
+        kit.form("shipping").chooseMultiple("extras", "insurance").submit();
 
         // then
         tester.assertLabel("result", "no speed with insurance");
     }
 
     @Test
-    @DisplayName("R4.30 chooseAll without choices clears the selection of a CheckGroup")
+    @DisplayName("R4.30 chooseMultiple without choices clears the selection of a CheckGroup")
     void givenTrackingChecked_whenChoosingNothing_thenNothingIsSubmitted() {
         // given
         tester.startPage(ShippingPage.class);
-        kit.form("shipping").chooseAll("extras", "tracking").submit();
+        kit.form("shipping").chooseMultiple("extras", "tracking").submit();
 
         // when
-        kit.form("shipping").chooseAll("extras").submit();
+        kit.form("shipping").chooseMultiple("extras").submit();
 
         // then
         tester.assertLabel("result", "no speed with nothing");
@@ -986,14 +989,14 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.31 chooseAll fails on a check that is not enabled in hierarchy")
-    void givenTheDisabledSignatureCheck_whenChoosingAllWithSignature_thenTheFailureSaysItIsNotEnabled() {
+    @DisplayName("R4.31 chooseMultiple fails on a check that is not enabled in hierarchy")
+    void givenTheDisabledSignatureCheck_whenChoosingTrackingAndSignature_thenTheFailureSaysItIsNotEnabled() {
         // given
         tester.startPage(ShippingPage.class);
         var form = kit.form("shipping");
 
         // when
-        var failure = catchThrowable(() -> form.chooseAll("extras", "tracking", "signature"));
+        var failure = catchThrowable(() -> form.chooseMultiple("extras", "tracking", "signature"));
 
         // then
         assertThat(failure)
@@ -1010,18 +1013,18 @@ class FormHelperTests {
             call("choose on a CheckGroup", form -> form.choose("extras", "tracking"),
                 "a FormComponent with id \"extras\" (at shipping:extras): the component has no choices; "
                     + "choose works on an AbstractChoice or a RadioGroup"),
-            call("chooseAll on a RadioGroup", form -> form.chooseAll("speed", "express"),
+            call("chooseMultiple on a RadioGroup", form -> form.chooseMultiple("speed", "express"),
                 "a FormComponent with id \"speed\" (at shipping:speed): the component has no choices; "
-                    + "chooseAll works on a ListMultipleChoice or a CheckGroup"),
-            call("chooseAll by predicate on a TextField",
-                form -> form.chooseAll("note", String.class, note -> true, "is any note"),
+                    + "chooseMultiple works on a ListMultipleChoice or a CheckGroup"),
+            call("chooseMultiple by predicate on a TextField",
+                form -> form.chooseMultiple("note", String.class, note -> true, "is any note"),
                 "a FormComponent with id \"note\" (at shipping:note): the component has no choices; "
-                    + "chooseAll works on a ListMultipleChoice or a CheckGroup"));
+                    + "chooseMultiple works on a ListMultipleChoice or a CheckGroup"));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("callsOnFieldsWithoutChoices")
-    @DisplayName("R4.32 choose and chooseAll fail on a component without choices of their kind")
+    @DisplayName("R4.32 choose and chooseMultiple fail on a component without choices of their kind")
     void givenAComponentWithoutChoicesOfTheRightKind_whenChoosing_thenTheFailureSaysWhatItWorksOn(
             Consumer<FormHelper> call, String expectedMessage) {
         // given
@@ -1064,12 +1067,13 @@ class FormHelperTests {
             call("choose(null id, choice)", form -> form.choose(noId, "Germany"), "field"),
             call("choose(field, null)", form -> form.choose(country, null), "choice"),
             call("choose(id, null)", form -> form.choose("country", null), "choice"),
-            call("chooseAll(null locator, choices)",
-                form -> form.chooseAll((Locator<CheckBoxMultipleChoice>) null, "tracking"), "field"),
-            call("chooseAll(null id, choices)", form -> form.chooseAll(noId, "tracking"), "field"),
-            call("chooseAll(field, null)", form -> form.chooseAll(extras, (Object[]) null), "choices"),
-            call("chooseAll(id, null)", form -> form.chooseAll("extras", (Object[]) null), "choices"),
-            call("chooseAll(field, choice, null)", form -> form.chooseAll(extras, "tracking", null), "choices"),
+            call("chooseMultiple(null locator, choices)",
+                form -> form.chooseMultiple((Locator<CheckBoxMultipleChoice>) null, "tracking"), "field"),
+            call("chooseMultiple(null id, choices)", form -> form.chooseMultiple(noId, "tracking"), "field"),
+            call("chooseMultiple(field, null)", form -> form.chooseMultiple(extras, (Object[]) null), "choices"),
+            call("chooseMultiple(id, null)", form -> form.chooseMultiple("extras", (Object[]) null), "choices"),
+            call("chooseMultiple(field, choice, null)", form -> form.chooseMultiple(extras, "tracking", null),
+                "choices"),
             call("check(null locator)", form -> form.check((Locator<CheckBox>) null), "field"),
             call("check(null id)", form -> form.check(noId), "field"),
             call("uncheck(null locator)", form -> form.uncheck((Locator<CheckBox>) null), "field"),
@@ -1091,17 +1095,17 @@ class FormHelperTests {
                 form -> form.choose(country, String.class, null, "is Germany"), "predicate"),
             call("choose(field, type, predicate, null)",
                 form -> form.choose("country", String.class, "Germany"::equals, null), "description"),
-            call("chooseAll(null locator, type, predicate, description)",
-                form -> form.chooseAll((Locator<CheckBoxMultipleChoice>) null, String.class, "tracking"::equals,
+            call("chooseMultiple(null locator, type, predicate, description)",
+                form -> form.chooseMultiple((Locator<CheckBoxMultipleChoice>) null, String.class, "tracking"::equals,
                     "is tracking"), "field"),
-            call("chooseAll(null id, type, predicate, description)",
-                form -> form.chooseAll(noId, String.class, "tracking"::equals, "is tracking"), "field"),
-            call("chooseAll(field, null, predicate, description)",
-                form -> form.chooseAll(extras, null, "tracking"::equals, "is tracking"), "type"),
-            call("chooseAll(field, type, null, description)",
-                form -> form.chooseAll(extras, String.class, null, "is tracking"), "predicate"),
-            call("chooseAll(field, type, predicate, null)",
-                form -> form.chooseAll("extras", String.class, "tracking"::equals, null), "description"));
+            call("chooseMultiple(null id, type, predicate, description)",
+                form -> form.chooseMultiple(noId, String.class, "tracking"::equals, "is tracking"), "field"),
+            call("chooseMultiple(field, null, predicate, description)",
+                form -> form.chooseMultiple(extras, null, "tracking"::equals, "is tracking"), "type"),
+            call("chooseMultiple(field, type, null, description)",
+                form -> form.chooseMultiple(extras, String.class, null, "is tracking"), "predicate"),
+            call("chooseMultiple(field, type, predicate, null)",
+                form -> form.chooseMultiple("extras", String.class, "tracking"::equals, null), "description"));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -1122,7 +1126,7 @@ class FormHelperTests {
     static Stream<Arguments> callsWithNullOnAStaleHelper() {
         return Stream.of(
             call("choose(field, null)", form -> form.choose(country, null), "choice"),
-            call("chooseAll(field, null)", form -> form.chooseAll(extras, (Object[]) null), "choices"),
+            call("chooseMultiple(field, null)", form -> form.chooseMultiple(extras, (Object[]) null), "choices"),
             call("set(field, null)", form -> form.set(customer, null), "value"),
             call("choose(null, choice)", form -> form.choose((Locator<DropDownChoice>) null, "Germany"), "field"),
             call("check(null)", form -> form.check((Locator<CheckBox>) null), "field"),
@@ -1199,9 +1203,10 @@ class FormHelperTests {
             call("set", form -> form.set(locate(TextField.class).withId("coupon"), "SAVE10")),
             call("choose", form -> form.choose(gift, "Germany")),
             call("choose by predicate", form -> form.choose(gift, String.class, "Germany"::equals, "is Germany")),
-            call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("addons"), "tracking")),
-            call("chooseAll by predicate",
-                form -> form.chooseAll("addons", String.class, "tracking"::equals, "is tracking")),
+            call("chooseMultiple",
+                form -> form.chooseMultiple(locate(ListMultipleChoice.class).withId("addons"), "tracking")),
+            call("chooseMultiple by predicate",
+                form -> form.chooseMultiple("addons", String.class, "tracking"::equals, "is tracking")),
             call("check", form -> form.check(fragile)),
             call("uncheck", form -> form.uncheck(fragile)),
             call("submit", form -> form.submit(locate(Button.class).withId("apply"))),

@@ -19,8 +19,9 @@
 /// - `click`: click a link (`WicketTestkit.click`)
 /// - `fire-ajax-event`: fire an Ajax event on a component (`WicketTestkit.ajax`)
 /// - `fill-in-form`: set field values, choose choices, check check boxes, fire Ajax events with
-///   them and submit a form (`WicketTestkit.form`, `FormHelper.set`, `FormHelper.choose`, `FormHelper.chooseAll`, `FormHelper.check`, `FormHelper.uncheck`,
-///   `FormHelper.ajax`, `FormHelper.submit`, and `FormHelper.formTester` for anything else),
+///   them and submit a form (`WicketTestkit.form`, `FormHelper.set`, `FormHelper.choose`,
+///   `FormHelper.chooseMultiple`, `FormHelper.check`, `FormHelper.uncheck`, `FormHelper.ajax`,
+///   `FormHelper.submit`, and `FormHelper.formTester` for anything else),
 ///   finding the form and its components by locator or by `wicket:id`
 /// - `assert`: assert about one component (`WicketTestkit.assertLabel`, `assertVisible`,
 ///   `assertInvisible`, `assertEnabled`, `assertDisabled`, `assertModelObject`,
@@ -111,7 +112,7 @@
 /// - R4.7 — Where the located button is an `AjaxButton` or an `AjaxSubmitLink`, the form helper
 ///   shall submit the form through Ajax with the values set so far.
 /// - R4.8 — If the located field or button is not enabled in hierarchy, then `set`,
-///   `choose`, `chooseAll`, `check`, `uncheck` and `submit` with a button shall throw an
+///   `choose`, `chooseMultiple`, `check`, `uncheck` and `submit` with a button shall throw an
 ///   `AssertionError` whose message is the prefix followed by
 ///   `the component is not enabled in hierarchy`.
 ///   _(why: Wicket ignores the input of a disabled field, so the value would be lost without
@@ -140,15 +141,15 @@
 ///   the located field's choices that equals it, as `FormTester.select` does with that
 ///   choice's index.
 ///   _(why: an index silently selects another choice once the choices are reordered)_
-/// - R4.15 — If a choice given to `choose` or `chooseAll` equals none of the located field's
+/// - R4.15 — If a choice given to `choose` or `chooseMultiple` equals none of the located field's
 ///   choices, then the form helper shall throw an `AssertionError` whose message is the prefix
 ///   followed by `the component has no choice <value>; its choices are <choices>`. `<choices>`
 ///   is the field's choices separated by `, `, at most 10 followed by `, and <k> more`, or
 ///   `none` if it has none. Values appear as a locator's description shows them.
-/// - R4.16 — When `chooseAll` is called with choices, the form helper shall replace the located
-///   field's selection with exactly those choices, as `FormTester.selectMultiple` does with
-///   their indexes and `replace` set.
-/// - R4.17 — When `chooseAll` is called without choices, the form helper shall clear the
+/// - R4.16 — When `chooseMultiple` is called with choices, the form helper shall replace the
+///   located field's selection with exactly those choices, as `FormTester.selectMultiple` does
+///   with their indexes and `replace` set.
+/// - R4.17 — When `chooseMultiple` is called without choices, the form helper shall clear the
 ///   located field's selection.
 /// - R4.18 — When `check` is called, the form helper shall check the located check box, as
 ///   `FormTester.setValue` does with `true`.
@@ -169,7 +170,7 @@
 /// | Method | Locator for the `wicket:id` |
 /// |---|---|
 /// | `form` | `locate(Form.class).withId(id)` |
-/// | `set`, `choose`, `chooseAll` | `locate(FormComponent.class).withId(id)` |
+/// | `set`, `choose`, `chooseMultiple` | `locate(FormComponent.class).withId(id)` |
 /// | `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
 /// | `submit` | `locate(Component.class).withId(id).matching(c -> c instanceof IFormSubmittingComponent, "submits a form")` |
 /// | the form helper's `ajax` | `locate(Component.class).withId(id)` |
@@ -206,22 +207,22 @@
 ///   with choices listed as in R4.15.
 ///   _(why: a predicate matches more easily than `equals` does, and picking the first of several
 ///   would pass by chance)_
-/// - R4.25 — When `chooseAll` is called with a type, a predicate and a description, the form
+/// - R4.25 — When `chooseMultiple` is called with a type, a predicate and a description, the form
 ///   helper shall replace the located field's selection with exactly the choices that are of
 ///   that type and that the predicate accepts, as `FormTester.selectMultiple` does with their
 ///   indexes and `replace` set.
-/// - R4.26 — If the predicate of R4.25 accepts none of the choices, then `chooseAll` shall throw
-///   an `AssertionError` whose message is the prefix followed by
+/// - R4.26 — If the predicate of R4.25 accepts none of the choices, then `chooseMultiple` shall
+///   throw an `AssertionError` whose message is the prefix followed by
 ///   `the component has no choice that is <a or an> <class name> that <description>; its choices are <choices>`,
 ///   with choices listed as in R4.15.
-///   _(why: `chooseAll` without choices clears a selection; a predicate that accepts nothing is
-///   more likely a mistake)_
-/// - R4.27 — Where a choice given to `choose` or `chooseAll` equals none of the field's choices,
-///   but one of them is of its class and shows as the same value, the message of R4.15 shall
-///   end with `; one of them shows the same but isn't equal, so <class name> may not implement equals; choose by a predicate instead`.
+///   _(why: `chooseMultiple` without choices clears a selection; a predicate that accepts nothing
+///   is more likely a mistake)_
+/// - R4.27 — Where a choice given to `choose` or `chooseMultiple` equals none of the field's
+///   choices, but one of them is of its class and shows as the same value, the message of R4.15
+///   shall end with `; one of them shows the same but isn't equal, so <class name> may not implement equals; choose by a predicate instead`.
 ///   _(why: a message that says there is no choice `Country[DE]` and then lists `Country[DE]`
 ///   leaves the reader puzzled)_
-/// - R4.28 — If `choose` or `chooseAll` is given a blank description, then it shall throw an
+/// - R4.28 — If `choose` or `chooseMultiple` is given a blank description, then it shall throw an
 ///   `IllegalArgumentException`.
 ///   _(why: the description is what failure messages show, as for the locator's R4.5)_
 ///
@@ -246,13 +247,13 @@
 ///   `Radio` below the group in tree order, as `FormTester` counts them.
 ///   _(why: `FormTester` counts hidden radios and those of a group inside too, so an index a
 ///   test author counts on the page can pick another radio)_
-/// - R4.30 — Where the located field of `chooseAll` is a `CheckGroup`, the form helper shall
+/// - R4.30 — Where the located field of `chooseMultiple` is a `CheckGroup`, the form helper shall
 ///   replace its selection with the chosen checks as `FormTester.selectMultiple` does with
 ///   their indexes and `replace` set, counting every `Check` below the group in tree order, or
 ///   without checks as `FormTester.setValue` does with `null`.
 ///   _(why: `selectMultiple` sends an empty value then, which a `CheckGroup` rejects as no check
 ///   of its own; a browser sends no value at all)_
-/// - R4.31 — If a radio or check that `choose` or `chooseAll` chooses is not visible in
+/// - R4.31 — If a radio or check that `choose` or `chooseMultiple` chooses is not visible in
 ///   hierarchy, or not enabled in hierarchy, then it shall throw an `AssertionError` whose
 ///   message is the prefix followed by
 ///   `the choice <value> (at <path>) is not visible in hierarchy` or
@@ -260,12 +261,12 @@
 ///   or check's page-relative path.
 ///   _(why: no user can pick it, though `FormTester` would)_
 /// - R4.32 — If the located component of `choose` is not an `AbstractChoice` or a `RadioGroup`,
-///   or that of `chooseAll` not a `ListMultipleChoice` or a `CheckGroup`, then it shall throw an
-///   `AssertionError` whose message is the prefix followed by
+///   or that of `chooseMultiple` not a `ListMultipleChoice` or a `CheckGroup`, then it shall throw
+///   an `AssertionError` whose message is the prefix followed by
 ///   `the component has no choices; choose works on an AbstractChoice or a RadioGroup` or
-///   `the component has no choices; chooseAll works on a ListMultipleChoice or a CheckGroup`.
-///   _(why: `choose` and `chooseAll` take any form component, so that their `wicket:id` forms
-///   find radio and check groups too)_
+///   `the component has no choices; chooseMultiple works on a ListMultipleChoice or a CheckGroup`.
+///   _(why: `choose` and `chooseMultiple` take any form component, so that their `wicket:id`
+///   forms find radio and check groups too)_
 ///
 /// Choosing from a radio group whose radios a `ListView` renders, one per shipping speed:
 ///
@@ -328,7 +329,7 @@
 ///   shall let it through unchanged.
 ///   _(why: an exception from the application under test is not a failed assertion)_
 /// - R7.3 — If the located component is not visible in hierarchy, then `click`, `ajax`, `form`,
-///   `set`, `choose`, `chooseAll`, `check`, `uncheck`, the form helper's `ajax`,
+///   `set`, `choose`, `chooseMultiple`, `check`, `uncheck`, the form helper's `ajax`,
 ///   `submit` with a button, `assertRows`, `assertLabel`,
 ///   `assertModelObject`, `assertEnabled`, `assertDisabled`, `assertFeedback` and
 ///   `assertNoFeedback` shall throw an

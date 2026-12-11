@@ -224,7 +224,7 @@ public final class FormHelper {
     /// selection.
     ///
     /// ```java
-    /// form.chooseAll(locate(CheckBoxMultipleChoice.class).withId("extras"), "insurance", "tracking");
+    /// form.chooseMultiple(locate(CheckBoxMultipleChoice.class).withId("extras"), "insurance", "tracking");
     /// ```
     ///
     /// @param field the locator of the multiple-choice field, inside this form
@@ -232,7 +232,7 @@ public final class FormHelper {
     /// @return this helper
     /// @throws AssertionError also if the field lacks one of the choices, the message listing the
     ///     choices it has, or if a check is not visible or not enabled in hierarchy
-    public FormHelper chooseAll(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
+    public FormHelper chooseMultiple(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Object... choices) {
         notNull(field, "field");
         Stream.of(notNull(choices, "choices")).forEach(choice -> notNull(choice, "choices"));
@@ -248,28 +248,28 @@ public final class FormHelper {
     }
 
     /// Replaces the selection of the multiple-choice field with a `wicket:id`, as
-    /// [#chooseAll(Locator, Object...)] does with `locate(FormComponent.class).withId(field)`.
+    /// [#chooseMultiple(Locator, Object...)] does with `locate(FormComponent.class).withId(field)`.
     ///
     /// ```java
-    /// form.chooseAll("extras", "insurance", "tracking");
+    /// form.chooseMultiple("extras", "insurance", "tracking");
     /// ```
     ///
     /// @param field the `wicket:id` of the multiple-choice field, inside this form
     /// @param choices the choices to select, compared with `equals`
     /// @return this helper
     /// @throws AssertionError if no form component or several have the id, or as
-    ///     [#chooseAll(Locator, Object...)]
-    public FormHelper chooseAll(String field, Object... choices) {
-        return chooseAll(locate(FormComponent.class).withId(notNull(field, "field")), choices);
+    ///     [#chooseMultiple(Locator, Object...)]
+    public FormHelper chooseMultiple(String field, Object... choices) {
+        return chooseMultiple(locate(FormComponent.class).withId(notNull(field, "field")), choices);
     }
 
-    /// Replaces the selection of a multiple-choice field, as [#chooseAll(Locator, Object...)]
+    /// Replaces the selection of a multiple-choice field, as [#chooseMultiple(Locator, Object...)]
     /// describes them, with exactly the choices of a type that a predicate accepts. Use it for
     /// choices that don't equal each other across requests, such as entities a
     /// `LoadableDetachableModel` loads again. The description says what the predicate checks.
     ///
     /// ```java
-    /// form.chooseAll(locate(CheckBoxMultipleChoice.class).withId("roles"), Role.class,
+    /// form.chooseMultiple(locate(CheckBoxMultipleChoice.class).withId("roles"), Role.class,
     ///     role -> role.canEdit(), "can edit");
     /// ```
     ///
@@ -280,9 +280,9 @@ public final class FormHelper {
     /// @param <C> the type of the choices
     /// @return this helper
     /// @throws AssertionError also if the predicate accepts no choice, the message listing the
-    ///     choices, or as [#chooseAll(Locator, Object...)]
+    ///     choices, or as [#chooseMultiple(Locator, Object...)]
     /// @throws IllegalArgumentException if the description is blank
-    public <C> FormHelper chooseAll(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
+    public <C> FormHelper chooseMultiple(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Class<C> type, Predicate<? super C> predicate, String description) {
         notNull(field, "field");
         var accepts = accepting(type, predicate, description);
@@ -297,11 +297,11 @@ public final class FormHelper {
     }
 
     /// Replaces the selection of the multiple-choice field with a `wicket:id` with the choices of a
-    /// type that a predicate accepts, as [#chooseAll(Locator, Class, Predicate, String)] does with
+    /// type that a predicate accepts, as [#chooseMultiple(Locator, Class, Predicate, String)] does with
     /// `locate(FormComponent.class).withId(field)`.
     ///
     /// ```java
-    /// form.chooseAll("roles", Role.class, role -> role.canEdit(), "can edit");
+    /// form.chooseMultiple("roles", Role.class, role -> role.canEdit(), "can edit");
     /// ```
     ///
     /// @param field the `wicket:id` of the multiple-choice field, inside this form
@@ -311,11 +311,11 @@ public final class FormHelper {
     /// @param <C> the type of the choices
     /// @return this helper
     /// @throws AssertionError if no form component or several have the id, or as
-    ///     [#chooseAll(Locator, Class, Predicate, String)]
+    ///     [#chooseMultiple(Locator, Class, Predicate, String)]
     /// @throws IllegalArgumentException if the description is blank
-    public <C> FormHelper chooseAll(String field, Class<C> type, Predicate<? super C> predicate,
+    public <C> FormHelper chooseMultiple(String field, Class<C> type, Predicate<? super C> predicate,
             String description) {
-        return chooseAll(locate(FormComponent.class).withId(notNull(field, "field")), type, predicate,
+        return chooseMultiple(locate(FormComponent.class).withId(notNull(field, "field")), type, predicate,
             description);
     }
 
@@ -565,7 +565,7 @@ public final class FormHelper {
             + "the component has no choices; choose works on an AbstractChoice or a RadioGroup");
     }
 
-    /// The choices of a field that `chooseAll` works on.
+    /// The choices of a field that `chooseMultiple` works on.
     private static ChoiceField multipleChoiceField(Locator<?> field, Component located) {
         if (located instanceof ListMultipleChoice<?> choice) {
             return ChoiceField.of(choice.getChoices());
@@ -574,7 +574,7 @@ public final class FormHelper {
             return ChoiceField.ofGroup(group, Check.class);
         }
         throw new AssertionError(prefix(field, located)
-            + "the component has no choices; chooseAll works on a ListMultipleChoice or a CheckGroup");
+            + "the component has no choices; chooseMultiple works on a ListMultipleChoice or a CheckGroup");
     }
 
     /// The index of the first of the field's choices that equals the choice.
