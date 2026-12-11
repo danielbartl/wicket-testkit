@@ -1,7 +1,7 @@
 {
   "name": "wicket-testkit",
   "description": "Test Apache Wicket pages with wicket-testkit: locate components by type, wicket:id, label, model object and row instead of WicketTester paths, fill in forms, compare rows with example tables, and read its failure messages.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "author": {
     "name": "Daniel Bartl",
     "url": "https://github.com/danielbartl"

@@ -1,4 +1,4 @@
-# wicket-testkit API (0.2.0)
+# wicket-testkit API (0.3.0)
 
 Every method, what it does, and how it fails. The Javadoc of the library has an example for
 each; the user guide is at https://danielbartl.github.io/wicket-testkit/guide.html.
@@ -56,11 +56,14 @@ method resolves its locator against `tester.getLastRenderedPage()` at the time o
 | `click(Locator<?>)` | `WicketTester.clickLink`, through Ajax for Ajax links |
 | `ajax(Locator<?>, String event)` | `executeAjaxEvent`; fails if the component has no Ajax behavior for the event; sends no form input |
 | `form(Locator<? extends Form>)` | a `FormHelper` for the form, starting from its current values |
+| `form(String id)` | the same for `locate(Form.class).withId(id)` |
 | `assertLabel(Locator<? extends Label>, String)` | `assertLabel` |
 | `assertVisible`, `assertInvisible`, `assertEnabled`, `assertDisabled` (`Locator<?>`) | their WicketTester namesakes |
 | `assertModelObject(Locator<?>, Object)` | `assertModelValue`; `null` asserts no model object |
-| `assertFeedback(Locator<? extends FeedbackPanel>, Serializable...)` | `assertFeedback`: the panel shows exactly these messages, any order |
-| `assertFeedbackOn(Locator<?>, Serializable...)` | `assertFeedbackMessages` with a `ComponentFeedbackMessageFilter`: the component has exactly these messages, any order; none asserts no messages |
+| `assertFeedback(Locator<? extends FeedbackPanel>, int level, Serializable...)` | `assertFeedback`: the panel shows exactly these messages, any order, each at that level |
+| `assertNoFeedback(Locator<? extends FeedbackPanel>)` | the panel shows no messages, at any level |
+| `assertFeedbackOn(Locator<?>, int level, Serializable...)` | `assertFeedbackMessages` with a `ComponentFeedbackMessageFilter`: the component has exactly these messages, any order, each at that level |
+| `assertNoFeedbackOn(Locator<?>)` | the component has no messages, at any level |
 | `assertOnAjaxResponse(Locator<?>)` | `assertComponentOnAjaxResponse` |
 | `assertCount(Locator<?>, int)` | exactly n matches, zero included |
 | `assertRows(Locator<? extends AbstractRepeater>, String table)` | the repeater's visible rows equal the table; see below |
@@ -68,8 +71,12 @@ method resolves its locator against `tester.getLastRenderedPage()` at the time o
 | `pathOf(Locator<?>)` | its page-relative path, for any WicketTester method |
 
 - `click`, `ajax`, `form`, `assertLabel`, `assertModelObject`, `assertEnabled`, `assertDisabled`,
-  `assertFeedback` and `assertRows` fail on a component that is not visible in hierarchy,
-  because WicketTester looks those up as visible only.
+  `assertFeedback`, `assertNoFeedback` and `assertRows` fail on a component that is not visible
+  in hierarchy, because WicketTester looks those up as visible only.
+- Levels are `FeedbackMessage`'s `DEBUG`, `INFO`, `SUCCESS`, `WARNING`, `ERROR`, `FATAL`,
+  compared exactly. A message at another level fails with
+  `expected only INFO messages, but found ERROR "Order saved."`. Another int, or no messages,
+  throws `IllegalArgumentException` (the latter naming `assertNoFeedback`/`assertNoFeedbackOn`).
 - A WicketTester `AssertionError` is rethrown with the prefix `<description> (at <path>): ` and
   the original as cause. An opentest4j `AssertionFailedError` keeps its expected and actual
   values. Any other exception, such as one from the page's `onClick`, passes through unchanged.
@@ -80,29 +87,58 @@ Returned by `kit.form(…)`. Fields, buttons and other components are located am
 descendants only, at any depth. Every method except `submit` and `ajax` returns the helper, so
 calls chain.
 
+Every method takes a locator or a `wicket:id`. The id stands for this locator:
+
+| Method | Locator for the id |
+|---|---|
+| `set`, `choose`, `chooseMultiple` | `locate(FormComponent.class).withId(id)` |
+| `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
+| `submit` | `locate(Component.class).withId(id)` that is an `IFormSubmittingComponent` ("submits a form") |
+| `ajax` | `locate(Component.class).withId(id)` |
+
+With an id, failures are those of that locator, but the prefix names the class found:
+`a DropDownChoice with id "country" (at order:details:country): …`.
+
 | Method | Delegates to / does |
 |---|---|
-| `set(Locator<? extends FormComponent>, String input)` | `FormTester.setValue` |
-| `choose(Locator<? extends AbstractChoice>, Object choice)` | `FormTester.select` with the index of the first choice that `equals` it |
-| `chooseAll(Locator<? extends ListMultipleChoice>, Object... choices)` | `FormTester.selectMultiple(…, replace)`: exactly these choices; none clears |
-| `check(Locator<? extends CheckBox>)`, `uncheck(…)` | `FormTester.setValue` with `true` / `false` |
-| `select(Locator<? extends FormComponent>, int index)` | `FormTester.select` at an index |
-| `ajax(Locator<?>, String event)` | `executeAjaxEvent` with the values set so far |
+| `set(field, String input)` | `FormTester.setValue` |
+| `choose(field, Object choice)` | `FormTester.select` with the index of the first choice that `equals` it; on a `RadioGroup`, of the radio whose model object equals it |
+| `choose(field, Class<C>, Predicate<? super C>, String description)` | the same for the one choice of that type the predicate accepts |
+| `chooseMultiple(field, Object... choices)` | `FormTester.selectMultiple(…, replace)`: exactly these choices; none clears; also on a `CheckGroup` |
+| `chooseMultiple(field, Class<C>, Predicate<? super C>, String description)` | the same for every choice of that type the predicate accepts |
+| `check(checkBox)`, `uncheck(checkBox)` | `FormTester.setValue` with `true` / `false` |
+| `ajax(component, String event)` | `executeAjaxEvent` with the values set so far |
 | `submit()` | `FormTester.submit()` |
-| `submit(Locator<?> button)` | `FormTester.submit(Component)`: Ajax for `AjaxButton`/`AjaxSubmitLink` |
-| `formTester()` | the `FormTester`, with the values set so far, e.g. for `setFile` |
+| `submit(button)` | `FormTester.submit(Component)`: Ajax for `AjaxButton`/`AjaxSubmitLink` |
+| `formTester()` | the `FormTester`, with the values set so far, e.g. for `setFile` or `select(path, index)` |
+
+- `choose` works on an `AbstractChoice` (`DropDownChoice`, `RadioChoice`, …) or a `RadioGroup`;
+  `chooseMultiple` on a `ListMultipleChoice` (`CheckBoxMultipleChoice`, …) or a `CheckGroup`.
+  A group's choices are the model objects of every `Radio`/`Check` below it in tree order, as
+  `FormTester` counts them. A `Radio` with an explicit group placed outside the group's tree
+  isn't found.
+- The description completes "a Country that …". Blank descriptions throw
+  `IllegalArgumentException`.
 
 Fails with an `AssertionError` (message: prefix plus reason) when:
 
-- the field or button is not enabled in hierarchy (`set`, `select`, `choose`, `chooseAll`,
-  `check`, `uncheck`, `submit(button)`): `the component is not enabled in hierarchy`;
+- the field or button is not enabled in hierarchy (`set`, `choose`, `chooseMultiple`, `check`,
+  `uncheck`, `submit(button)`): `the component is not enabled in hierarchy`;
 - it is hidden: `the component is not visible in hierarchy`;
-- `select` or `choose` meets a `FormComponentUpdatingBehavior`, which FormTester would run at
-  once, losing the values set so far;
-- `choose`/`chooseAll` gets a choice the field doesn't have:
+- a chosen radio or check is hidden or disabled:
+  `the choice "night" (at shipping:speed:night) is not enabled in hierarchy` (or `visible`);
+- `choose` meets a `FormComponentUpdatingBehavior`, which FormTester would run at once, losing
+  the values set so far;
+- the field has no choices to choose from:
+  `the component has no choices; choose works on an AbstractChoice or a RadioGroup` (or
+  `chooseMultiple works on a ListMultipleChoice or a CheckGroup`);
+- `choose`/`chooseMultiple` gets a choice the field doesn't have:
   `the component has no choice "France"; its choices are "Austria", "Germany", …` (at most 10,
   then `and k more`), or `… no choice 12 of type Long; its choices, of type Integer, are …` when
-  the classes differ;
+  the classes differ. When a choice of the same class shows the same but isn't equal, it ends
+  `; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead`;
+- the predicate accepts none: `the component has no choice that is a Country that has code FR; its choices are …`,
+  or, for `choose`, several: `the component has 2 choices that are a Country that …: …`;
 - the tester has handled another request since the helper was created.
 
 ## Tables for assertRows
@@ -160,12 +196,44 @@ No near miss: `Components of type Label:` and up to 5 components of the type, fe
 each with every difference, separated by `; `. Nothing of that type at all:
 `There is no Form in OrdersPage.`
 
-Several matches: `… but found 3:` then up to 10 paths. `assertCount`:
-`Expected 2 matches for … in OrdersPage, but found 3:` and the paths.
+Several matches: `… but found 3:` then up to 10 paths, then hints if any apply:
+
+```
+Expected exactly one match for a FeedbackPanel in OrdersPage, but found 2:
+  - feedback
+  - vault:vaultFeedback
+To pick one, add:
+  - .visible() for feedback, the only visible one
+  - .inside(locate(WebMarkupContainer.class)) for vault:vaultFeedback
+```
+
+Hints, in this order: `.visible() for <path>, the only visible one` when exactly one match is
+visible; for each of at most 5 matches, `.inside(locate(X.class)) for <path>`, or
+`.inside(locate(X.class).withId("id")) for <path>`, by the highest ancestor that holds no other
+match (ids that are numbers skipped), only if it picks exactly that match;
+`.inRowOf(<element>) for the row you mean; each match is in a row of ListView "orders"` when
+each match is in its own row of one repeater and the locator has no `inRowOf`.
+
+`assertCount`: `Expected 2 matches for … in OrdersPage, but found 3:` and the paths, without
+hints.
 
 ## Versions
 
-0.1.0 lacks these; use the alternatives there:
+0.2.0 (the version for Wicket 10 on Java 17) differs; write these there:
+
+| 0.3.0 | In 0.2.0 |
+|---|---|
+| `assertFeedback(panel, INFO, "msg")` | `assertFeedback(panel, "msg")`, level not checked |
+| `assertFeedbackOn(field, ERROR, "msg")` | `assertFeedbackOn(field, "msg")` |
+| `assertNoFeedback(panel)` | `assertFeedback(panel)` with no messages |
+| `assertNoFeedbackOn(field)` | `assertFeedbackOn(field)` with no messages |
+| `chooseMultiple(field, …)` | `chooseAll(field, …)` |
+| `kit.form("order")`, `.set("customer", …)` and other ids | locators: `kit.form(locate(Form.class).withId("order"))`, `.set(locate(TextField.class).withId("customer"), …)` |
+| `choose(field, Country.class, p, "…")` | `select(field, index)` with the index of the matching choice |
+| `choose` on a `RadioGroup`, `chooseMultiple` on a `CheckGroup` | `select(field, index)` / `formTester().selectMultiple(path, replace, indexes…)`, counting every radio or check below the group, hidden ones included |
+| `To pick one, add:` hints | not shown; only the paths |
+
+0.1.0 lacks these as well; use the alternatives there:
 
 | 0.2.0 | In 0.1.0 |
 |---|---|
