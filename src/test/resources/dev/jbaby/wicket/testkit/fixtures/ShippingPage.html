@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html xmlns:wicket="http://wicket.apache.org">
+<body>
+<form wicket:id="shipping">
+    <div wicket:id="speed">
+        <input type="radio" wicket:id="drone">
+        <div wicket:id="gift"><input type="radio" wicket:id="wrapped"></div>
+        <span wicket:id="speeds"><input type="radio" wicket:id="radio"></span>
+        <input type="radio" wicket:id="night">
+    </div>
+    <div wicket:id="extras">
+        <input type="checkbox" wicket:id="tracking">
+        <input type="checkbox" wicket:id="insurance">
+        <input type="checkbox" wicket:id="signature">
+    </div>
+    <input type="text" wicket:id="note">
+</form>
+<p wicket:id="result"></p>
+</body>
+</html>

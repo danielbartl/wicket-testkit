@@ -19,8 +19,7 @@
 /// - `click`: click a link (`WicketTestkit.click`)
 /// - `fire-ajax-event`: fire an Ajax event on a component (`WicketTestkit.ajax`)
 /// - `fill-in-form`: set field values, choose choices, check check boxes, fire Ajax events with
-///   them and submit a form (`WicketTestkit.form`, `FormHelper.set`, `FormHelper.select`,
-///   `FormHelper.choose`, `FormHelper.chooseAll`, `FormHelper.check`, `FormHelper.uncheck`,
+///   them and submit a form (`WicketTestkit.form`, `FormHelper.set`, `FormHelper.choose`, `FormHelper.chooseAll`, `FormHelper.check`, `FormHelper.uncheck`,
 ///   `FormHelper.ajax`, `FormHelper.submit`, and `FormHelper.formTester` for anything else),
 ///   finding the form and its components by locator or by `wicket:id`
 /// - `assert`: assert about one component (`WicketTestkit.assertLabel`, `assertVisible`,
@@ -39,8 +38,14 @@
 ///   page, or for the form helper's methods, inside the form.
 /// - **prefix**: `<description> (at <path>): `, made of the locator's description and the
 ///   located component's page-relative path.
-/// - **choice**: an element of a choice field's list of choices (`AbstractChoice.getChoices()`),
-///   compared with `equals`.
+/// - **choice field**: a form component a user picks from: an `AbstractChoice`, such as a
+///   `DropDownChoice`, a `RadioChoice` or a `ListMultipleChoice`, or a `RadioGroup` or a
+///   `CheckGroup`.
+/// - **choice**: what a user can pick in a choice field: for an `AbstractChoice`, an element of
+///   its list of choices (`getChoices()`); for a `RadioGroup`, the model object of one of its
+///   radios, the `Radio` components below it whose nearest `RadioGroup` it is; for a
+///   `CheckGroup`, the model object of one of its checks, the `Check` components below it
+///   whose nearest `CheckGroup` it is.
 /// - **table**: text whose lines, blank ones aside, are rows of cells between `|` characters,
 ///   `| ACME | open |`. The first row, the header, holds `wicket:id`s; every other row the cell
 ///   texts of one row of a repeater. `\|` stands for a `|` inside a cell.
@@ -99,15 +104,13 @@
 ///   descendants only, at any depth.
 /// - R4.3 — When `set` is called, the form helper shall set the located field's input as
 ///   `FormTester.setValue` does.
-/// - R4.4 — When `select` is called, the form helper shall select the choice at the given index
-///   of the located field as `FormTester.select` does.
 /// - R4.5 — When `submit` is called without a button, the form helper shall submit the form
 ///   with the values set so far as `FormTester.submit` does.
 /// - R4.6 — When `submit` is called with a button, the form helper shall submit the form through
 ///   the located button as `FormTester.submit` does.
 /// - R4.7 — Where the located button is an `AjaxButton` or an `AjaxSubmitLink`, the form helper
 ///   shall submit the form through Ajax with the values set so far.
-/// - R4.8 — If the located field or button is not enabled in hierarchy, then `set`, `select`,
+/// - R4.8 — If the located field or button is not enabled in hierarchy, then `set`,
 ///   `choose`, `chooseAll`, `check`, `uncheck` and `submit` with a button shall throw an
 ///   `AssertionError` whose message is the prefix followed by
 ///   `the component is not enabled in hierarchy`.
@@ -122,8 +125,8 @@
 ///   followed by
 ///   `the tester has handled a request since this form helper was created; call form again`.
 ///   _(why: the values a FormTester set are gone after a request, also after an Ajax submit)_
-/// - R4.11 — If the located field has a `FormComponentUpdatingBehavior`, then `select` and
-///   `choose` shall throw an `AssertionError` whose message is the prefix followed by
+/// - R4.11 — If the located field has a `FormComponentUpdatingBehavior`, then `choose` shall
+///   throw an `AssertionError` whose message is the prefix followed by
 ///   `the component has a FormComponentUpdatingBehavior, which FormTester would run at once,
 ///   losing the values set so far; use formTester() to select it anyway`.
 ///   _(why: `FormTester.select` sends a request of its own for that behavior)_
@@ -166,9 +169,7 @@
 /// | Method | Locator for the `wicket:id` |
 /// |---|---|
 /// | `form` | `locate(Form.class).withId(id)` |
-/// | `set`, `select` | `locate(FormComponent.class).withId(id)` |
-/// | `choose` | `locate(AbstractChoice.class).withId(id)` |
-/// | `chooseAll` | `locate(ListMultipleChoice.class).withId(id)` |
+/// | `set`, `choose`, `chooseAll` | `locate(FormComponent.class).withId(id)` |
 /// | `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
 /// | `submit` | `locate(Component.class).withId(id).matching(c -> c instanceof IFormSubmittingComponent, "submits a form")` |
 /// | the form helper's `ajax` | `locate(Component.class).withId(id)` |
@@ -231,13 +232,45 @@
 /// ```
 ///
 /// ```
-/// an AbstractChoice with id "country" (at order:details:country): the component has 2 choices that are a Country that has a code starting with D: Country[DE], Country[DK]
+/// a FormComponent with id "country" (at order:details:country): the component has 2 choices that are a Country that has a code starting with D: Country[DE], Country[DK]
 /// ```
 ///
 /// And for a choice of the test's own, of a class that doesn't implement `equals`:
 ///
 /// ```
-/// an AbstractChoice with id "country" (at order:details:country): the component has no choice Country[DE]; its choices are Country[AT], Country[DE]; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead
+/// a FormComponent with id "country" (at order:details:country): the component has no choice Country[DE]; its choices are Country[AT], Country[DE]; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead
+/// ```
+///
+/// - R4.29 — Where the located field of `choose` is a `RadioGroup`, the form helper shall select
+///   the chosen radio as `FormTester.select` does with that radio's index, counting every
+///   `Radio` below the group in tree order, as `FormTester` counts them.
+///   _(why: `FormTester` counts hidden radios and those of a group inside too, so an index a
+///   test author counts on the page can pick another radio)_
+/// - R4.30 — Where the located field of `chooseAll` is a `CheckGroup`, the form helper shall
+///   replace its selection with the chosen checks as `FormTester.selectMultiple` does with
+///   their indexes and `replace` set, counting every `Check` below the group in tree order, or
+///   without checks as `FormTester.setValue` does with `null`.
+///   _(why: `selectMultiple` sends an empty value then, which a `CheckGroup` rejects as no check
+///   of its own; a browser sends no value at all)_
+/// - R4.31 — If a radio or check that `choose` or `chooseAll` chooses is not visible in
+///   hierarchy, or not enabled in hierarchy, then it shall throw an `AssertionError` whose
+///   message is the prefix followed by
+///   `the choice <value> (at <path>) is not visible in hierarchy` or
+///   `the choice <value> (at <path>) is not enabled in hierarchy`, where `<path>` is the radio's
+///   or check's page-relative path.
+///   _(why: no user can pick it, though `FormTester` would)_
+/// - R4.32 — If the located component of `choose` is not an `AbstractChoice` or a `RadioGroup`,
+///   or that of `chooseAll` not a `ListMultipleChoice` or a `CheckGroup`, then it shall throw an
+///   `AssertionError` whose message is the prefix followed by
+///   `the component has no choices; choose works on an AbstractChoice or a RadioGroup` or
+///   `the component has no choices; chooseAll works on a ListMultipleChoice or a CheckGroup`.
+///   _(why: `choose` and `chooseAll` take any form component, so that their `wicket:id` forms
+///   find radio and check groups too)_
+///
+/// Choosing from a radio group whose radios a `ListView` renders, one per shipping speed:
+///
+/// ```java
+/// kit.form("order").choose("speed", Speed.EXPRESS).submit();
 /// ```
 ///
 /// ### R5: Assert about one component
@@ -295,7 +328,7 @@
 ///   shall let it through unchanged.
 ///   _(why: an exception from the application under test is not a failed assertion)_
 /// - R7.3 — If the located component is not visible in hierarchy, then `click`, `ajax`, `form`,
-///   `set`, `select`, `choose`, `chooseAll`, `check`, `uncheck`, the form helper's `ajax`,
+///   `set`, `choose`, `chooseAll`, `check`, `uncheck`, the form helper's `ajax`,
 ///   `submit` with a button, `assertRows`, `assertLabel`,
 ///   `assertModelObject`, `assertEnabled`, `assertDisabled`, `assertFeedback` and
 ///   `assertNoFeedback` shall throw an
@@ -393,6 +426,11 @@
 ///   `click` or `assertLabel`: on a whole page ids repeat, in rows, panels and dialogs, and these
 ///   methods don't say what kind of component they act on; a locator says what the test means
 /// - file uploads: use `formTester()`
+/// - selecting a choice by its index: an index picks another choice once the choices are
+///   reordered, and for a radio group it counts hidden radios too; use `choose`, or
+///   `formTester().select(...)` if an index is really meant
+/// - a `Radio` or `Check` given its group in its constructor but placed outside the group in
+///   the component tree: `FormTester` can't select it either
 /// - choosing a choice by the text it shows: `choose` takes the choice itself
 /// - comparing a `DataTable` with a table: its cells all have the id `cell`, so a header can't
 ///   name them

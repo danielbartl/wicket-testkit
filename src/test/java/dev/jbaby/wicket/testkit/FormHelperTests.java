@@ -10,6 +10,7 @@ import dev.jbaby.wicket.testkit.fixtures.MembershipPage;
 import dev.jbaby.wicket.testkit.fixtures.MembershipPage.Country;
 import dev.jbaby.wicket.testkit.fixtures.MembershipPage.Role;
 import dev.jbaby.wicket.testkit.fixtures.OrderFormPage;
+import dev.jbaby.wicket.testkit.fixtures.ShippingPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
 import java.util.Collection;
 import java.util.function.Consumer;
@@ -22,6 +23,7 @@ import org.apache.wicket.markup.html.form.CheckBoxMultipleChoice;
 import org.apache.wicket.markup.html.form.DropDownChoice;
 import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.form.ListMultipleChoice;
+import org.apache.wicket.markup.html.form.RadioGroup;
 import org.apache.wicket.markup.html.form.TextField;
 import org.apache.wicket.util.tester.WicketTester;
 import org.junit.jupiter.api.AfterEach;
@@ -110,12 +112,12 @@ class FormHelperTests {
 
     @Test
     @DisplayName("R4.2 the form helper locates fields at any depth inside the form")
-    void givenAFieldInsideAContainerOfTheForm_whenSelectingIt_thenItIsSubmitted() {
+    void givenAFieldInsideAContainerOfTheForm_whenChoosingFromIt_thenItIsSubmitted() {
         // given
         var nestedCountry = country;
 
         // when
-        kit.form(order).select(nestedCountry, 2).submit();
+        kit.form(order).choose(nestedCountry, "Switzerland").submit();
 
         // then
         tester.assertLabel("result", "ACME from Switzerland via form");
@@ -135,23 +137,10 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.4 select selects the choice at the index as FormTester.select does")
-    void givenTheCountryField_whenSelectingIndexOneAndSubmitting_thenTheCountryIsGermany() {
-        // given
-        var form = kit.form(order);
-
-        // when
-        form.select(country, 1).submit();
-
-        // then
-        tester.assertModelValue("order:details:country", "Germany");
-    }
-
-    @Test
     @DisplayName("R4.5 submit without a button submits the form with the values set so far")
     void givenACustomerAndACountrySet_whenSubmitting_thenBothAreSubmitted() {
         // given
-        var form = kit.form(order).set(customer, "Globex").select(country, 1);
+        var form = kit.form(order).set(customer, "Globex").choose(country, "Germany");
 
         // when
         form.submit();
@@ -223,7 +212,6 @@ class FormHelperTests {
         var insured = locate(CheckBox.class).withId("insured");
         return Stream.of(
             call("set", form -> form.set(locate(TextField.class).withId("note"), "fragile")),
-            call("select", form -> form.select(region, 1)),
             call("choose", form -> form.choose(region, "Germany")),
             call("choose by predicate", form -> form.choose(region, String.class, "Germany"::equals, "is Germany")),
             call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("services"), "tracking")),
@@ -295,14 +283,13 @@ class FormHelperTests {
     static Stream<Arguments> selectionsOfAFieldThatSubmitsOnChange() {
         var speed = locate(DropDownChoice.class).withId("speed");
         return Stream.of(
-            call("select", form -> form.select(speed, 1)),
             call("choose", form -> form.choose(speed, "express")),
             call("choose by predicate", form -> form.choose(speed, String.class, "express"::equals, "is express")));
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("selectionsOfAFieldThatSubmitsOnChange")
-    @DisplayName("R4.11 select and choose fail on a field with a FormComponentUpdatingBehavior")
+    @DisplayName("R4.11 choose fails on a field with a FormComponentUpdatingBehavior")
     void givenAFieldThatSubmitsOnChange_whenSelectingAChoice_thenTheFailureSuggestsFormTester(
             Consumer<FormHelper> call) {
         // given
@@ -323,7 +310,7 @@ class FormHelperTests {
     @DisplayName("R4.12 the form helper's ajax fires the event with the values set so far")
     void givenGermanySelected_whenFiringChangeOnTheCountry_thenShippingShowsGermanyByAjax() {
         // given
-        var form = kit.form(order).select(country, 1);
+        var form = kit.form(order).choose(country, "Germany");
 
         // when
         form.ajax(country, "change");
@@ -540,19 +527,6 @@ class FormHelperTests {
     }
 
     @Test
-    @DisplayName("R4.22 select takes the field's wicket:id")
-    void givenTheCountryFieldsId_whenSelectingIndexOneAndSubmitting_thenTheCountryIsGermany() {
-        // given
-        var form = kit.form("order");
-
-        // when
-        form.select("country", 1).submit();
-
-        // then
-        tester.assertModelValue("order:details:country", "Germany");
-    }
-
-    @Test
     @DisplayName("R4.22 choose takes the field's wicket:id")
     void givenTheCountryFieldsId_whenChoosingSwitzerlandAndSubmitting_thenTheCountryIsSwitzerland() {
         // given
@@ -635,7 +609,7 @@ class FormHelperTests {
     @DisplayName("R4.22 the form helper's ajax takes the component's wicket:id")
     void givenGermanySelected_whenFiringChangeOnTheCountrysId_thenShippingShowsGermanyByAjax() {
         // given
-        var form = kit.form("order").select("country", 1);
+        var form = kit.form("order").choose("country", "Germany");
 
         // when
         form.ajax("country", "change");
@@ -724,7 +698,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("an AbstractChoice with id \"country\" (at member:country): the component has no choice "
+            .hasMessage("a FormComponent with id \"country\" (at member:country): the component has no choice "
                 + "that is a Country that has code FR; its choices are Country[AT], Country[DE], Country[DK]");
     }
 
@@ -742,7 +716,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("an AbstractChoice with id \"country\" (at member:country): the component has 2 choices "
+            .hasMessage("a FormComponent with id \"country\" (at member:country): the component has 2 choices "
                 + "that are a Country that has a code starting with D: Country[DE], Country[DK]");
     }
 
@@ -806,7 +780,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("a ListMultipleChoice with id \"roles\" (at member:roles): the component has no choice "
+            .hasMessage("a FormComponent with id \"roles\" (at member:roles): the component has no choice "
                 + "that is a Role that is the owner; its choices are Role[admin], Role[editor], Role[viewer]");
     }
 
@@ -823,7 +797,7 @@ class FormHelperTests {
         // then
         assertThat(failure)
             .isExactlyInstanceOf(AssertionError.class)
-            .hasMessage("an AbstractChoice with id \"country\" (at member:country): the component has no choice "
+            .hasMessage("a FormComponent with id \"country\" (at member:country): the component has no choice "
                 + "Country[DE]; its choices are Country[AT], Country[DE], Country[DK]; one of them shows the same "
                 + "but isn't equal, so Country may not implement equals; choose by a predicate instead");
     }
@@ -877,6 +851,191 @@ class FormHelperTests {
     }
 
     @Test
+    @DisplayName("R4.29 choose selects the radio of a RadioGroup whose model object is the choice")
+    void givenARadioGroupWithAHiddenRadioAndAGroupInside_whenChoosingExpress_thenExpressIsSubmitted() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        form.choose("speed", "express").submit();
+
+        // then
+        tester.assertLabel("result", "express with nothing");
+    }
+
+    @Test
+    @DisplayName("R4.29 choose takes a locator of a RadioGroup")
+    void givenALocatorOfTheSpeedGroup_whenChoosingStandard_thenStandardIsSubmitted() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var speed = locate(RadioGroup.class).withId("speed");
+
+        // when
+        kit.form("shipping").choose(speed, "standard").submit();
+
+        // then
+        tester.assertLabel("result", "standard with nothing");
+    }
+
+    @Test
+    @DisplayName("R4.29 choose with a predicate selects the radio whose model object it accepts")
+    void givenTheSpeedGroup_whenChoosingTheSpeedStartingWithExp_thenExpressIsSubmitted() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        form.choose("speed", String.class, speed -> speed.startsWith("exp"), "starts with exp").submit();
+
+        // then
+        tester.assertLabel("result", "express with nothing");
+    }
+
+    @Test
+    @DisplayName("R4.29 the radios of a group inside are not choices of the outer group")
+    void givenTheGiftGroupInsideTheSpeedGroup_whenChoosingWrappedAsSpeed_thenTheFailureListsOnlyTheSpeeds() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        var failure = catchThrowable(() -> form.choose("speed", "wrapped"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a FormComponent with id \"speed\" (at shipping:speed): the component has no choice "
+                + "\"wrapped\"; its choices are \"drone\", \"standard\", \"express\", \"night\"");
+    }
+
+    @Test
+    @DisplayName("R4.30 chooseAll checks the checks of a CheckGroup whose model objects are the choices")
+    void givenTheExtrasGroup_whenChoosingTrackingAndInsurance_thenBothAreSubmitted() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        form.chooseAll("extras", "tracking", "insurance").submit();
+
+        // then
+        tester.assertLabel("result", "no speed with insurance, tracking");
+    }
+
+    @Test
+    @DisplayName("R4.30 chooseAll replaces the selection of a CheckGroup")
+    void givenTrackingChecked_whenChoosingAllOfInsurance_thenOnlyInsuranceIsSubmitted() {
+        // given
+        tester.startPage(ShippingPage.class);
+        kit.form("shipping").chooseAll("extras", "tracking").submit();
+
+        // when
+        kit.form("shipping").chooseAll("extras", "insurance").submit();
+
+        // then
+        tester.assertLabel("result", "no speed with insurance");
+    }
+
+    @Test
+    @DisplayName("R4.30 chooseAll without choices clears the selection of a CheckGroup")
+    void givenTrackingChecked_whenChoosingNothing_thenNothingIsSubmitted() {
+        // given
+        tester.startPage(ShippingPage.class);
+        kit.form("shipping").chooseAll("extras", "tracking").submit();
+
+        // when
+        kit.form("shipping").chooseAll("extras").submit();
+
+        // then
+        tester.assertLabel("result", "no speed with nothing");
+    }
+
+    @Test
+    @DisplayName("R4.31 choose fails on a radio that is not visible in hierarchy")
+    void givenTheHiddenDroneRadio_whenChoosingDrone_thenTheFailureSaysItIsNotVisible() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        var failure = catchThrowable(() -> form.choose("speed", "drone"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a FormComponent with id \"speed\" (at shipping:speed): "
+                + "the choice \"drone\" (at shipping:speed:drone) is not visible in hierarchy");
+    }
+
+    @Test
+    @DisplayName("R4.31 choose fails on a radio that is not enabled in hierarchy")
+    void givenTheDisabledNightRadio_whenChoosingNight_thenTheFailureSaysItIsNotEnabled() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        var failure = catchThrowable(() -> form.choose("speed", "night"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a FormComponent with id \"speed\" (at shipping:speed): "
+                + "the choice \"night\" (at shipping:speed:night) is not enabled in hierarchy");
+    }
+
+    @Test
+    @DisplayName("R4.31 chooseAll fails on a check that is not enabled in hierarchy")
+    void givenTheDisabledSignatureCheck_whenChoosingAllWithSignature_thenTheFailureSaysItIsNotEnabled() {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        var failure = catchThrowable(() -> form.chooseAll("extras", "tracking", "signature"));
+
+        // then
+        assertThat(failure)
+            .isExactlyInstanceOf(AssertionError.class)
+            .hasMessage("a FormComponent with id \"extras\" (at shipping:extras): "
+                + "the choice \"signature\" (at shipping:extras:signature) is not enabled in hierarchy");
+    }
+
+    static Stream<Arguments> callsOnFieldsWithoutChoices() {
+        return Stream.of(
+            call("choose on a TextField", form -> form.choose("note", "fragile"),
+                "a FormComponent with id \"note\" (at shipping:note): the component has no choices; "
+                    + "choose works on an AbstractChoice or a RadioGroup"),
+            call("choose on a CheckGroup", form -> form.choose("extras", "tracking"),
+                "a FormComponent with id \"extras\" (at shipping:extras): the component has no choices; "
+                    + "choose works on an AbstractChoice or a RadioGroup"),
+            call("chooseAll on a RadioGroup", form -> form.chooseAll("speed", "express"),
+                "a FormComponent with id \"speed\" (at shipping:speed): the component has no choices; "
+                    + "chooseAll works on a ListMultipleChoice or a CheckGroup"),
+            call("chooseAll by predicate on a TextField",
+                form -> form.chooseAll("note", String.class, note -> true, "is any note"),
+                "a FormComponent with id \"note\" (at shipping:note): the component has no choices; "
+                    + "chooseAll works on a ListMultipleChoice or a CheckGroup"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("callsOnFieldsWithoutChoices")
+    @DisplayName("R4.32 choose and chooseAll fail on a component without choices of their kind")
+    void givenAComponentWithoutChoicesOfTheRightKind_whenChoosing_thenTheFailureSaysWhatItWorksOn(
+            Consumer<FormHelper> call, String expectedMessage) {
+        // given
+        tester.startPage(ShippingPage.class);
+        var form = kit.form("shipping");
+
+        // when
+        var failure = catchThrowable(() -> call.accept(form));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class).hasMessage(expectedMessage);
+    }
+
+    @Test
     @DisplayName("R3.4 the form helper's ajax fails if the component has no Ajax behavior for the event")
     void givenAFieldWithoutAChangeBehavior_whenFiringChange_thenTheFailureSaysSo() {
         // given
@@ -900,8 +1059,6 @@ class FormHelperTests {
             call("set(null id, value)", form -> form.set(noId, "Globex"), "field"),
             call("set(field, null)", form -> form.set(customer, null), "value"),
             call("set(id, null)", form -> form.set("customer", null), "value"),
-            call("select(null locator, index)", form -> form.select(noLocator, 1), "field"),
-            call("select(null id, index)", form -> form.select(noId, 1), "field"),
             call("choose(null locator, choice)", form -> form.choose((Locator<DropDownChoice>) null, "Germany"),
                 "field"),
             call("choose(null id, choice)", form -> form.choose(noId, "Germany"), "field"),
@@ -967,7 +1124,7 @@ class FormHelperTests {
             call("choose(field, null)", form -> form.choose(country, null), "choice"),
             call("chooseAll(field, null)", form -> form.chooseAll(extras, (Object[]) null), "choices"),
             call("set(field, null)", form -> form.set(customer, null), "value"),
-            call("select(null, index)", form -> form.select((Locator<DropDownChoice>) null, 1), "field"),
+            call("choose(null, choice)", form -> form.choose((Locator<DropDownChoice>) null, "Germany"), "field"),
             call("check(null)", form -> form.check((Locator<CheckBox>) null), "field"),
             call("ajax(component, null)", form -> form.ajax(country, null), "event"),
             call("submit(null)", form -> form.submit((Locator<Button>) null), "button"));
@@ -1040,7 +1197,6 @@ class FormHelperTests {
         var fragile = locate(CheckBox.class).withId("fragile");
         return Stream.of(
             call("set", form -> form.set(locate(TextField.class).withId("coupon"), "SAVE10")),
-            call("select", form -> form.select(gift, 0)),
             call("choose", form -> form.choose(gift, "Germany")),
             call("choose by predicate", form -> form.choose(gift, String.class, "Germany"::equals, "is Germany")),
             call("chooseAll", form -> form.chooseAll(locate(ListMultipleChoice.class).withId("addons"), "tracking")),

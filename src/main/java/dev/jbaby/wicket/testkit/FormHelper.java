@@ -18,13 +18,18 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
+import org.apache.wicket.MarkupContainer;
 import org.apache.wicket.markup.html.form.AbstractChoice;
+import org.apache.wicket.markup.html.form.Check;
 import org.apache.wicket.markup.html.form.CheckBox;
+import org.apache.wicket.markup.html.form.CheckGroup;
 import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.form.FormComponent;
 import org.apache.wicket.markup.html.form.FormComponentUpdatingBehavior;
 import org.apache.wicket.markup.html.form.IFormSubmittingComponent;
 import org.apache.wicket.markup.html.form.ListMultipleChoice;
+import org.apache.wicket.markup.html.form.Radio;
+import org.apache.wicket.markup.html.form.RadioGroup;
 import org.apache.wicket.util.tester.FormTester;
 import org.apache.wicket.util.tester.WicketTester;
 
@@ -105,79 +110,40 @@ public final class FormHelper {
         return set(locate(FormComponent.class).withId(notNull(field, "field")), value);
     }
 
-    /// Selects the choice at an index, as `FormTester.select` does.
-    ///
-    /// ```java
-    /// form.select(locate(RadioGroup.class).withId("shipping"), 1);
-    /// ```
-    ///
-    /// For a dropdown or a list, prefer [#choose(Locator, Object)]: an index selects another choice
-    /// once the choices are reordered. `select` is the way to set a `RadioGroup` or a `CheckGroup`,
-    /// where the index counts their `Radio` or `Check` components in tree order.
-    ///
-    /// A field with a `FormComponentUpdatingBehavior` can't be selected this way, because
-    /// `FormTester` would send a request for it at once and lose the values set so far. Use
-    /// [#formTester()] to select it anyway.
-    ///
-    /// @param field the locator of the choice field, inside this form
-    /// @param index the index of the choice, from zero
-    /// @return this helper
-    /// @throws AssertionError also if the field is not enabled in hierarchy or has a
-    ///     `FormComponentUpdatingBehavior`
-    public FormHelper select(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
-            int index) {
-        notNull(field, "field");
-        requireCurrent();
-        var located = locateUsable(field);
-        requireNoUpdatingBehavior(field, located);
-        delegate(field, located, () -> formTester.select(formRelativePath(located), index));
-        return this;
-    }
-
-    /// Selects the choice at an index of the field with a `wicket:id`, as
-    /// [#select(Locator, int)] does with `locate(FormComponent.class).withId(field)`.
-    ///
-    /// ```java
-    /// form.select("country", 2);
-    /// ```
-    ///
-    /// @param field the `wicket:id` of the choice field, inside this form
-    /// @param index the index of the choice, from zero
-    /// @return this helper
-    /// @throws AssertionError if no field or several have the id, or as [#select(Locator, int)]
-    public FormHelper select(String field, int index) {
-        return select(locate(FormComponent.class).withId(notNull(field, "field")), index);
-    }
-
-    /// Selects a choice, as `FormTester.select` does with the index of the first of the field's
-    /// choices that equals it. Unlike [#select(Locator, int)], it still selects the right choice
-    /// once the choices are reordered.
+    /// Selects a choice of a choice field: of a `DropDownChoice`, a `RadioChoice` or any other
+    /// `AbstractChoice`, the first of its choices that equals the given one; of a `RadioGroup`,
+    /// the radio whose model object equals it. It selects as `FormTester.select` does with the
+    /// choice's index, so it still selects the right choice once the choices are reordered.
     ///
     /// ```java
     /// form.choose(locate(DropDownChoice.class).withId("country"), "Switzerland");
     /// ```
     ///
-    /// Like `select`, it fails on a field with a `FormComponentUpdatingBehavior`.
+    /// It fails on a field with a `FormComponentUpdatingBehavior`, because `FormTester` would send
+    /// a request for it at once and lose the values set so far; use [#formTester()] then. For
+    /// choices that equal only themselves, such as entities, use
+    /// [#choose(Locator, Class, Predicate, String)].
     ///
     /// @param field the locator of the choice field, inside this form
     /// @param choice the choice, compared with `equals`
     /// @return this helper
-    /// @throws AssertionError also if the field has no such choice; the message lists the choices
-    ///     it has
-    public FormHelper choose(@SuppressWarnings("rawtypes") Locator<? extends AbstractChoice> field,
+    /// @throws AssertionError also if the field has no such choice, the message listing the
+    ///     choices it has, or if its radio is not visible or not enabled in hierarchy
+    public FormHelper choose(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Object choice) {
         notNull(field, "field");
         notNull(choice, "choice");
         requireCurrent();
-        var located = (AbstractChoice<?, ?>) locateUsable(field);
+        var located = locateUsable(field);
+        var choices = singleChoiceField(field, located);
         requireNoUpdatingBehavior(field, located);
-        var index = indexOf(field, located, located.getChoices(), choice);
+        var index = choices.formTesterIndex(field, located, indexOf(field, located, choices.choices(), choice));
         delegate(field, located, () -> formTester.select(formRelativePath(located), index));
         return this;
     }
 
-    /// Selects a choice of the field with a `wicket:id`, as [#choose(Locator, Object)] does with
-    /// `locate(AbstractChoice.class).withId(field)`.
+    /// Selects a choice of the choice field with a `wicket:id`, as [#choose(Locator, Object)]
+    /// does with `locate(FormComponent.class).withId(field)`.
     ///
     /// ```java
     /// form.choose("country", "Switzerland");
@@ -186,22 +152,21 @@ public final class FormHelper {
     /// @param field the `wicket:id` of the choice field, inside this form
     /// @param choice the choice, compared with `equals`
     /// @return this helper
-    /// @throws AssertionError if no choice field or several have the id, or as
+    /// @throws AssertionError if no form component or several have the id, or as
     ///     [#choose(Locator, Object)]
     public FormHelper choose(String field, Object choice) {
-        return choose(locate(AbstractChoice.class).withId(notNull(field, "field")), choice);
+        return choose(locate(FormComponent.class).withId(notNull(field, "field")), choice);
     }
 
-    /// Selects the one choice of a type that a predicate accepts, as `FormTester.select` does with
-    /// its index. Use it for choices that don't equal each other across requests, such as entities
-    /// a `LoadableDetachableModel` loads again. The description says what the predicate checks.
+    /// Selects the one choice of a type that a predicate accepts, of a choice field as
+    /// [#choose(Locator, Object)] describes them. Use it for choices that don't equal each other
+    /// across requests, such as entities a `LoadableDetachableModel` loads again. The description
+    /// says what the predicate checks.
     ///
     /// ```java
     /// form.choose(locate(DropDownChoice.class).withId("country"), Country.class,
     ///     country -> country.code().equals("DE"), "has code DE");
     /// ```
-    ///
-    /// Like `select`, it fails on a field with a `FormComponentUpdatingBehavior`.
     ///
     /// @param field the locator of the choice field, inside this form
     /// @param type the type the choice has to be of
@@ -209,29 +174,31 @@ public final class FormHelper {
     /// @param description what the predicate checks, completing "a Country that …"
     /// @param <C> the type of the choice
     /// @return this helper
-    /// @throws AssertionError also if the predicate accepts no choice or several; the message lists
-    ///     them
+    /// @throws AssertionError also if the predicate accepts no choice or several, the message
+    ///     listing them, or as [#choose(Locator, Object)]
     /// @throws IllegalArgumentException if the description is blank
-    public <C> FormHelper choose(@SuppressWarnings("rawtypes") Locator<? extends AbstractChoice> field,
+    public <C> FormHelper choose(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Class<C> type, Predicate<? super C> predicate, String description) {
         notNull(field, "field");
         var accepts = accepting(type, predicate, description);
         requireCurrent();
-        var located = (AbstractChoice<?, ?>) locateUsable(field);
+        var located = locateUsable(field);
+        var choices = singleChoiceField(field, located);
         requireNoUpdatingBehavior(field, located);
-        var choices = located.getChoices();
-        var indexes = indexesOf(field, located, choices, accepts);
+        var indexes = indexesOf(field, located, choices.choices(), accepts);
         if (indexes.size() > 1) {
             throw new AssertionError(prefix(field, located) + "the component has " + indexes.size()
-                + " choices that are " + accepts.phrase() + ": " + listed(indexes.stream().map(choices::get).toList()));
+                + " choices that are " + accepts.phrase() + ": "
+                + listed(indexes.stream().map(choices.choices()::get).toList()));
         }
-        delegate(field, located, () -> formTester.select(formRelativePath(located), indexes.get(0)));
+        var index = choices.formTesterIndex(field, located, indexes.get(0));
+        delegate(field, located, () -> formTester.select(formRelativePath(located), index));
         return this;
     }
 
     /// Selects the one choice of a type that a predicate accepts, of the choice field with a
     /// `wicket:id`, as [#choose(Locator, Class, Predicate, String)] does with
-    /// `locate(AbstractChoice.class).withId(field)`.
+    /// `locate(FormComponent.class).withId(field)`.
     ///
     /// ```java
     /// form.choose("country", Country.class, country -> country.code().equals("DE"), "has code DE");
@@ -243,14 +210,16 @@ public final class FormHelper {
     /// @param description what the predicate checks, completing "a Country that …"
     /// @param <C> the type of the choice
     /// @return this helper
-    /// @throws AssertionError if no choice field or several have the id, or as
+    /// @throws AssertionError if no form component or several have the id, or as
     ///     [#choose(Locator, Class, Predicate, String)]
     /// @throws IllegalArgumentException if the description is blank
     public <C> FormHelper choose(String field, Class<C> type, Predicate<? super C> predicate, String description) {
-        return choose(locate(AbstractChoice.class).withId(notNull(field, "field")), type, predicate, description);
+        return choose(locate(FormComponent.class).withId(notNull(field, "field")), type, predicate, description);
     }
 
-    /// Replaces the selection of a multiple-choice field with exactly the given choices, as
+    /// Replaces the selection of a multiple-choice field with exactly the given choices: of a
+    /// `ListMultipleChoice`, such as a `CheckBoxMultipleChoice`, the choices that equal them; of a
+    /// `CheckGroup`, the checks whose model objects equal them. It selects as
     /// `FormTester.selectMultiple` does with their indexes. Without choices, it clears the
     /// selection.
     ///
@@ -258,27 +227,28 @@ public final class FormHelper {
     /// form.chooseAll(locate(CheckBoxMultipleChoice.class).withId("extras"), "insurance", "tracking");
     /// ```
     ///
-    /// @param field the locator of the multiple-choice field, such as a `CheckBoxMultipleChoice`,
-    ///     inside this form
+    /// @param field the locator of the multiple-choice field, inside this form
     /// @param choices the choices to select, compared with `equals`
     /// @return this helper
-    /// @throws AssertionError also if the field lacks one of the choices; the message lists the
-    ///     choices it has
-    public FormHelper chooseAll(@SuppressWarnings("rawtypes") Locator<? extends ListMultipleChoice> field,
+    /// @throws AssertionError also if the field lacks one of the choices, the message listing the
+    ///     choices it has, or if a check is not visible or not enabled in hierarchy
+    public FormHelper chooseAll(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Object... choices) {
         notNull(field, "field");
         Stream.of(notNull(choices, "choices")).forEach(choice -> notNull(choice, "choices"));
         requireCurrent();
-        var located = (ListMultipleChoice<?>) locateUsable(field);
-        var available = located.getChoices();
-        var indexes = Stream.of(choices).mapToInt(choice -> indexOf(field, located, available, choice)).toArray();
-        delegate(field, located,
-            () -> formTester.selectMultiple(formRelativePath(located), indexes, true));
+        var located = locateUsable(field);
+        var available = multipleChoiceField(field, located);
+        var indexes = Stream.of(choices)
+            .mapToInt(choice -> available.formTesterIndex(field, located,
+                indexOf(field, located, available.choices(), choice)))
+            .toArray();
+        selectAll(field, located, indexes);
         return this;
     }
 
     /// Replaces the selection of the multiple-choice field with a `wicket:id`, as
-    /// [#chooseAll(Locator, Object...)] does with `locate(ListMultipleChoice.class).withId(field)`.
+    /// [#chooseAll(Locator, Object...)] does with `locate(FormComponent.class).withId(field)`.
     ///
     /// ```java
     /// form.chooseAll("extras", "insurance", "tracking");
@@ -287,14 +257,14 @@ public final class FormHelper {
     /// @param field the `wicket:id` of the multiple-choice field, inside this form
     /// @param choices the choices to select, compared with `equals`
     /// @return this helper
-    /// @throws AssertionError if no multiple-choice field or several have the id, or as
+    /// @throws AssertionError if no form component or several have the id, or as
     ///     [#chooseAll(Locator, Object...)]
     public FormHelper chooseAll(String field, Object... choices) {
-        return chooseAll(locate(ListMultipleChoice.class).withId(notNull(field, "field")), choices);
+        return chooseAll(locate(FormComponent.class).withId(notNull(field, "field")), choices);
     }
 
-    /// Replaces the selection of a multiple-choice field with exactly the choices of a type that a
-    /// predicate accepts, as `FormTester.selectMultiple` does with their indexes. Use it for
+    /// Replaces the selection of a multiple-choice field, as [#chooseAll(Locator, Object...)]
+    /// describes them, with exactly the choices of a type that a predicate accepts. Use it for
     /// choices that don't equal each other across requests, such as entities a
     /// `LoadableDetachableModel` loads again. The description says what the predicate checks.
     ///
@@ -309,23 +279,26 @@ public final class FormHelper {
     /// @param description what the predicate checks, completing "a Role that …"
     /// @param <C> the type of the choices
     /// @return this helper
-    /// @throws AssertionError also if the predicate accepts no choice; the message lists the choices
+    /// @throws AssertionError also if the predicate accepts no choice, the message listing the
+    ///     choices, or as [#chooseAll(Locator, Object...)]
     /// @throws IllegalArgumentException if the description is blank
-    public <C> FormHelper chooseAll(@SuppressWarnings("rawtypes") Locator<? extends ListMultipleChoice> field,
+    public <C> FormHelper chooseAll(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             Class<C> type, Predicate<? super C> predicate, String description) {
         notNull(field, "field");
         var accepts = accepting(type, predicate, description);
         requireCurrent();
-        var located = (ListMultipleChoice<?>) locateUsable(field);
-        var indexes = indexesOf(field, located, located.getChoices(), accepts).stream().mapToInt(Integer::intValue)
+        var located = locateUsable(field);
+        var available = multipleChoiceField(field, located);
+        var indexes = indexesOf(field, located, available.choices(), accepts).stream()
+            .mapToInt(index -> available.formTesterIndex(field, located, index))
             .toArray();
-        delegate(field, located, () -> formTester.selectMultiple(formRelativePath(located), indexes, true));
+        selectAll(field, located, indexes);
         return this;
     }
 
     /// Replaces the selection of the multiple-choice field with a `wicket:id` with the choices of a
     /// type that a predicate accepts, as [#chooseAll(Locator, Class, Predicate, String)] does with
-    /// `locate(ListMultipleChoice.class).withId(field)`.
+    /// `locate(FormComponent.class).withId(field)`.
     ///
     /// ```java
     /// form.chooseAll("roles", Role.class, role -> role.canEdit(), "can edit");
@@ -337,12 +310,12 @@ public final class FormHelper {
     /// @param description what the predicate checks, completing "a Role that …"
     /// @param <C> the type of the choices
     /// @return this helper
-    /// @throws AssertionError if no multiple-choice field or several have the id, or as
+    /// @throws AssertionError if no form component or several have the id, or as
     ///     [#chooseAll(Locator, Class, Predicate, String)]
     /// @throws IllegalArgumentException if the description is blank
     public <C> FormHelper chooseAll(String field, Class<C> type, Predicate<? super C> predicate,
             String description) {
-        return chooseAll(locate(ListMultipleChoice.class).withId(notNull(field, "field")), type, predicate,
+        return chooseAll(locate(FormComponent.class).withId(notNull(field, "field")), type, predicate,
             description);
     }
 
@@ -414,7 +387,7 @@ public final class FormHelper {
     ///
     /// ```java
     /// kit.form(locate(Form.class).withId("order"))
-    ///     .select(locate(DropDownChoice.class).withId("country"), 1)
+    ///     .choose(locate(DropDownChoice.class).withId("country"), "Germany")
     ///     .ajax(locate(DropDownChoice.class).withId("country"), "change");
     /// ```
     ///
@@ -434,7 +407,7 @@ public final class FormHelper {
     /// [#ajax(Locator, String)] does with `locate(Component.class).withId(component)`.
     ///
     /// ```java
-    /// kit.form("order").select("country", 1).ajax("country", "change");
+    /// kit.form("order").choose("country", "Germany").ajax("country", "change");
     /// ```
     ///
     /// @param component the `wicket:id` of the component, inside this form
@@ -523,8 +496,89 @@ public final class FormHelper {
         }
     }
 
+    /// The choices of a choice field, and for a radio or check group the components a user picks
+    /// them with, its own radios or checks, among all those that `FormTester` counts.
+    private record ChoiceField(List<?> choices, List<Component> options, List<Component> counted) {
+
+        static ChoiceField of(List<?> choices) {
+            return new ChoiceField(choices, null, null);
+        }
+
+        /// The model objects of the group's own options: those whose nearest group of its kind it
+        /// is. `FormTester` counts every option below the group, in tree order.
+        static ChoiceField ofGroup(MarkupContainer group, Class<? extends Component> optionType) {
+            var counted = new ArrayList<Component>();
+            group.visitChildren(optionType, (option, visit) -> counted.add(option));
+            var options = counted.stream().filter(option -> nearestGroup(option, group) == group).toList();
+            return new ChoiceField(options.stream().map(Component::getDefaultModelObject).toList(), options, counted);
+        }
+
+        /// The nearest ancestor of the option that is a group of the same kind as the given one.
+        private static MarkupContainer nearestGroup(Component option, MarkupContainer group) {
+            var kind = group instanceof RadioGroup ? RadioGroup.class : CheckGroup.class;
+            for (var parent = option.getParent(); parent != null; parent = parent.getParent()) {
+                if (kind.isInstance(parent)) {
+                    return parent;
+                }
+            }
+            return null;
+        }
+
+        /// The index `FormTester` takes for the choice at an index, once its radio or check, if it
+        /// has one, is visible and enabled in hierarchy.
+        int formTesterIndex(Locator<?> field, Component located, int index) {
+            if (options == null) {
+                return index;
+            }
+            var option = options.get(index);
+            var choice = "the choice " + Words.value(choices.get(index)) + " (at " + option.getPageRelativePath() + ")";
+            if (!option.isVisibleInHierarchy()) {
+                throw new AssertionError(prefix(field, located) + choice + " is not visible in hierarchy");
+            }
+            if (!option.isEnabledInHierarchy()) {
+                throw new AssertionError(prefix(field, located) + choice + " is not enabled in hierarchy");
+            }
+            return counted.indexOf(option);
+        }
+    }
+
+    /// Replaces the field's selection as `FormTester.selectMultiple` does with the indexes. A
+    /// `CheckGroup` without any check chosen gets `null` as its value, which it reads as no check,
+    /// as a browser sends it: `selectMultiple` would send an empty value, which the group rejects.
+    private void selectAll(Locator<?> field, Component located, int[] indexes) {
+        if (located instanceof CheckGroup<?> && indexes.length == 0) {
+            delegate(field, located, () -> formTester.setValue(located, null));
+        } else {
+            delegate(field, located, () -> formTester.selectMultiple(formRelativePath(located), indexes, true));
+        }
+    }
+
+    /// The choices of a field that `choose` works on.
+    private static ChoiceField singleChoiceField(Locator<?> field, Component located) {
+        if (located instanceof AbstractChoice<?, ?> choice) {
+            return ChoiceField.of(choice.getChoices());
+        }
+        if (located instanceof RadioGroup<?> group) {
+            return ChoiceField.ofGroup(group, Radio.class);
+        }
+        throw new AssertionError(prefix(field, located)
+            + "the component has no choices; choose works on an AbstractChoice or a RadioGroup");
+    }
+
+    /// The choices of a field that `chooseAll` works on.
+    private static ChoiceField multipleChoiceField(Locator<?> field, Component located) {
+        if (located instanceof ListMultipleChoice<?> choice) {
+            return ChoiceField.of(choice.getChoices());
+        }
+        if (located instanceof CheckGroup<?> group) {
+            return ChoiceField.ofGroup(group, Check.class);
+        }
+        throw new AssertionError(prefix(field, located)
+            + "the component has no choices; chooseAll works on a ListMultipleChoice or a CheckGroup");
+    }
+
     /// The index of the first of the field's choices that equals the choice.
-    private static int indexOf(Locator<?> field, AbstractChoice<?, ?> located, List<?> choices, Object choice) {
+    private static int indexOf(Locator<?> field, Component located, List<?> choices, Object choice) {
         for (var index = 0; index < choices.size(); index++) {
             if (choice.equals(choices.get(index))) {
                 return index;

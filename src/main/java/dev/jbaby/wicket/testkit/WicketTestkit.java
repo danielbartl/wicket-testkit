@@ -112,7 +112,7 @@ public final class WicketTestkit {
     /// ```java
     /// kit.form(locate(Form.class).withId("order"))
     ///     .set(locate(TextField.class).withId("customer"), "ACME")
-    ///     .select(locate(DropDownChoice.class).withId("country"), 2)
+    ///     .choose(locate(DropDownChoice.class).withId("country"), "Switzerland")
     ///     .submit(locate(Button.class).withId("save"));
     /// ```
     ///
