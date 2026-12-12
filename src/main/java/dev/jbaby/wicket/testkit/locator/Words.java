@@ -13,10 +13,19 @@ public final class Words {
     /// Any run of whitespace, non-breaking spaces included.
     private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 
-    /// Require a tag name immediately after the opening bracket. A quoted attribute can
-    /// contain a closing bracket, and comparisons such as "Age < 18 or > 65" are text.
-    private static final Pattern TAG = Pattern.compile(
-        "</?[A-Za-z][\\w:.-]*(?:\\s+[\\w:.-]+(?:\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>]+))?)*+\\s*/?>");
+    /// Framework attributes such as @click, [title] and (change) still need an identifier.
+    /// A standalone operator in "Offset <x + 1 and >0" must not count as an attribute.
+    private static final String IDENTIFIER = "[\\p{L}_][\\p{L}\\p{N}_:.-]*";
+    private static final String ATTRIBUTE_NAME = "(?:[@#*.:]?" + IDENTIFIER
+        + "|\\[" + IDENTIFIER + "\\]|\\(" + IDENTIFIER + "\\)|\\[\\(" + IDENTIFIER + "\\)\\])";
+
+    /// Require a tag name immediately after the opening bracket. Quoted attribute
+    /// values and comments can contain a closing bracket.
+    private static final Pattern MARKUP = Pattern.compile(
+        "(?s:<!--.*?-->)|</?[A-Za-z][\\w:.-]*"
+        + "(?:\\s+" + ATTRIBUTE_NAME + "(?:\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>]+))?)*+\\s*/?>");
+
+    private static final Pattern NUMERIC_REFERENCE = Pattern.compile("&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));");
 
     private Words() {
     }
@@ -82,11 +91,28 @@ public final class Words {
         return WHITESPACE.matcher(text).replaceAll(" ").strip();
     }
 
-    /// The text of markup: without its tags, and with its character entities decoded.
+    /// The text of markup without tags or comments, with character entities decoded.
     ///
     /// @param markup the markup, such as `Terms &amp; <b>conditions</b>`
     /// @return the text, such as `Terms & conditions`
     public static String textOf(String markup) {
-        return Strings.unescapeMarkup(TAG.matcher(markup).replaceAll("")).toString();
+        var text = MARKUP.matcher(markup).replaceAll("");
+        // Wicket decodes references that fit in a single char. Expand supplementary
+        // characters first so escaped references such as &amp;#128512; stay literal.
+        if (text.contains("&#")) {
+            text = NUMERIC_REFERENCE.matcher(text).replaceAll(match -> {
+                try {
+                    int codePoint = match.group(1) == null
+                        ? Integer.parseInt(match.group(2)) : Integer.parseInt(match.group(1), 16);
+                    if (Character.isSupplementaryCodePoint(codePoint)) {
+                        return Character.toString(codePoint);
+                    }
+                } catch (NumberFormatException ignored) {
+                    // An oversized number is not a Unicode code point.
+                }
+                return match.group();
+            });
+        }
+        return Strings.unescapeMarkup(text).toString();
     }
 }

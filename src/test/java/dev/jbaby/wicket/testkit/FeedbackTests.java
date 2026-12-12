@@ -1,9 +1,11 @@
 package dev.jbaby.wicket.testkit;
 
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
+import static org.apache.wicket.feedback.FeedbackMessage.DEBUG;
 import static org.apache.wicket.feedback.FeedbackMessage.ERROR;
 import static org.apache.wicket.feedback.FeedbackMessage.FATAL;
 import static org.apache.wicket.feedback.FeedbackMessage.INFO;
+import static org.apache.wicket.feedback.FeedbackMessage.SUCCESS;
 import static org.apache.wicket.feedback.FeedbackMessage.UNDEFINED;
 import static org.apache.wicket.feedback.FeedbackMessage.WARNING;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -12,9 +14,12 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 import dev.jbaby.wicket.testkit.fixtures.FeedbackPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
 import java.io.Serializable;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.apache.wicket.feedback.FencedFeedbackPanel;
 import org.apache.wicket.markup.html.form.TextField;
 import org.apache.wicket.markup.html.link.Link;
+import org.apache.wicket.markup.html.list.ListView;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
 import org.apache.wicket.model.Model;
 import org.apache.wicket.util.tester.WicketTester;
@@ -23,6 +28,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /// Each test starts with the id of the requirement it proves.
@@ -68,6 +75,162 @@ class FeedbackTests {
         field.error("Blocked");
         field.error("Unknown");
         field.error("Blocked");
+    }
+
+    @Test
+    @DisplayName("R5.15 the sole visible panel retains its fence")
+    void givenOnlyTheFencedPanelIsVisible_whenAssertingFeedback_thenOnlyItsMessagesCount() {
+        // given
+        kit.one(feedback).setVisible(false);
+        click("blocked");
+
+        // when
+        var failure = catchThrowable(() -> kit.assertFeedback(ERROR, "Customer is blocked."));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.15 assertNoFeedback checks the sole visible panel")
+    void givenAnEmptyPanelAndAHiddenOne_whenAssertingNoFeedback_thenItPasses() {
+        // given
+        kit.one(fenced).setVisible(false);
+
+        // when
+        var failure = catchThrowable(kit::assertNoFeedback);
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.15 assertNoFeedback cannot overlook messages on the only visible panel")
+    void givenAnErrorOnTheVisiblePanel_whenAssertingNoFeedback_thenItFails() {
+        // given
+        kit.one(fenced).setVisible(false);
+        click("savedAsError");
+
+        // when
+        var failure = catchThrowable(kit::assertNoFeedback);
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("at feedback");
+    }
+
+    @Test
+    @DisplayName("R5.16 assertError compares the validation text of the only visible panel")
+    void givenARequiredField_whenAssertingItsValidationTextWithTheShortcut_thenItPasses() {
+        // given
+        kit.one(fenced).setVisible(false);
+        submitWithoutRequiredCustomer();
+
+        // when
+        var failure = catchThrowable(() -> kit.assertError(REQUIRED_CUSTOMER));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.15 an absent panel cannot stand in for an empty one")
+    void givenOnlyHiddenPanels_whenAssertingNoFeedback_thenItFails() {
+        // given
+        kit.one(feedback).setVisible(false);
+        kit.one(fenced).setVisible(false);
+
+        // when
+        var failure = catchThrowable(kit::assertNoFeedback);
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("but found none");
+    }
+
+    @Test
+    @DisplayName("R5.15 feedback shortcuts require exactly one visible panel before comparing messages")
+    void givenTwoVisiblePanels_whenOnlyOneHasTheMessage_thenTheFailureNamesBoth() {
+        // given
+        click("saved");
+
+        // when
+        var failure = catchThrowable(() -> kit.assertInfo("Order saved."));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class)
+            .hasMessageContaining("but found 2").hasMessageContaining("feedback").hasMessageContaining("order:fenced");
+    }
+
+    static Stream<Arguments> levelAssertions() {
+        return Stream.of(
+            level(DEBUG, kit -> kit.assertDebug("Message")),
+            level(INFO, kit -> kit.assertInfo("Message")),
+            level(SUCCESS, kit -> kit.assertSuccess("Message")),
+            level(WARNING, kit -> kit.assertWarning("Message")),
+            level(ERROR, kit -> kit.assertError("Message")),
+            level(FATAL, kit -> kit.assertFatal("Message")));
+    }
+
+    static Arguments level(int level, Consumer<WicketTestkit> assertion) {
+        return Arguments.of(level, assertion);
+    }
+
+    @ParameterizedTest
+    @MethodSource("levelAssertions")
+    @DisplayName("R5.16 each named assertion checks the corresponding feedback level")
+    void givenAMessageAtOneLevel_whenUsingItsShortcut_thenItPasses(int level, Consumer<WicketTestkit> assertion) {
+        // given
+        var page = new FeedbackPage();
+        page.get("order:fenced").setVisible(false);
+        page.getFeedbackMessages().add(page, "Message", level);
+        tester.startPage(page);
+
+        // when
+        var failure = catchThrowable(() -> assertion.accept(kit));
+
+        // then
+        assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.16 the shortcut rejects the right text at the wrong level")
+    void givenAnInfoMessage_whenAssertingAnError_thenTheFailureNamesBothLevels() {
+        // given
+        kit.one(fenced).setVisible(false);
+        click("saved");
+
+        // when
+        var failure = catchThrowable(() -> kit.assertError("Order saved."));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("expected only ERROR")
+            .hasMessageContaining("found INFO");
+    }
+
+    @Test
+    @DisplayName("R5.16 repeated expectations cannot replace a different error")
+    void givenTwoDifferentErrors_whenAssertingOneTwiceWithTheShortcut_thenItFails() {
+        // given
+        kit.one(fenced).setVisible(false);
+        click("blocked");
+
+        // when
+        var failure = catchThrowable(() -> kit.assertError("Payment failed.", "Payment failed."));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("Customer is blocked.");
+    }
+
+    @Test
+    @DisplayName("R5.16 a shortcut without messages points to assertNoFeedback before resolving a panel")
+    void givenNoMessages_whenCallingAssertError_thenItSuggestsTheEmptyCheck() {
+        // given
+        var empty = new Serializable[0];
+
+        // when
+        var failure = catchThrowable(() -> kit.assertError(empty));
+
+        // then
+        assertThat(failure).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("assertNoFeedback()");
     }
 
     @Test
@@ -135,6 +298,25 @@ class FeedbackTests {
 
         // then
         assertThat(failure).isNull();
+    }
+
+    @Test
+    @DisplayName("R5.7 a panel's display limit leaves the full filtered model available to assertFeedback")
+    void givenALimitedPanel_whenTwoErrorsOccur_thenThePanelModelContainsBothAndTheListShowsOne() {
+        // given
+        kit.one(feedback).setMaxMessages(1);
+        click("blocked");
+
+        // when
+        kit.assertFeedback(feedback, ERROR, "Payment failed.", "Customer is blocked.");
+        var missing = catchThrowable(() -> kit.assertFeedback(feedback, ERROR, "Payment failed."));
+
+        // then
+        assertThat(missing).isInstanceOf(AssertionError.class).hasMessageContaining("actually '2'");
+        kit.assertRows(locate(ListView.class).withId("messages").inside(feedback), """
+            | message         |
+            | Payment failed. |
+            """);
     }
 
     @Test

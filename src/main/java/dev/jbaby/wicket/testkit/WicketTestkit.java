@@ -6,8 +6,8 @@ import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,15 +15,20 @@ import java.util.Objects;
 import java.util.function.Supplier;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
-import org.apache.wicket.MetaDataKey;
 import org.apache.wicket.Page;
+import org.apache.wicket.ajax.AjaxEventBehavior;
+import org.apache.wicket.ajax.form.AjaxFormSubmitBehavior;
+import org.apache.wicket.ajax.markup.html.AjaxFallbackLink;
+import org.apache.wicket.ajax.markup.html.IAjaxLink;
+import org.apache.wicket.ajax.markup.html.form.AjaxSubmitLink;
 import org.apache.wicket.feedback.ComponentFeedbackMessageFilter;
 import org.apache.wicket.feedback.FeedbackMessage;
 import org.apache.wicket.markup.html.basic.Label;
 import org.apache.wicket.markup.html.form.Form;
-import org.apache.wicket.markup.html.form.FormComponent;
-import org.apache.wicket.markup.html.form.IFormSubmittingComponent;
+import org.apache.wicket.markup.html.form.SubmitLink;
 import org.apache.wicket.markup.html.form.ValidationErrorFeedback;
+import org.apache.wicket.markup.html.list.ListItem;
+import org.apache.wicket.markup.html.list.ListView;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
 import org.apache.wicket.markup.repeater.AbstractRepeater;
 import org.apache.wicket.util.convert.IConverter;
@@ -35,9 +40,9 @@ import org.opentest4j.ValueWrapper;
 /// Acts on and asserts about the components that locators find, through a `WicketTester` the
 /// test already has.
 ///
-/// Each method resolves its locator against the last rendered page to exactly one component,
-/// then hands that component, or its path, to the matching `WicketTester` or `FormTester`
-/// method. The tester stays usable as before.
+/// Locators search the last rendered page. Actions and single-component assertions require
+/// exactly one match. Use [#all], [#exists] or [#assertCount] for any number of matches.
+/// The tester stays usable as before.
 ///
 /// ```java
 /// WicketTestkit kit = WicketTestkit.of(tester);
@@ -59,9 +64,7 @@ public final class WicketTestkit {
     /// `FeedbackMessage.getLevelAsString()` gives them.
     private static final Map<Integer, String> LEVELS = levels();
 
-    /// All wrappers of a tester share its pending request. WicketTester keeps earlier servlet
-    /// requests in its history, so store the helpers on the short-lived request cycle.
-    private static final MetaDataKey<PendingForms> FORM_HELPERS = new MetaDataKey<>() {};
+    private static final Locator<FeedbackPanel> VISIBLE_PANEL = Locator.locate(FeedbackPanel.class).visible();
 
     private final WicketTester tester;
 
@@ -88,8 +91,18 @@ public final class WicketTestkit {
     /// ```
     ///
     /// @param link the locator of the link
+    /// @throws AssertionError also if the submission would mix inputs from different components
     public void click(Locator<?> link) {
         var component = locateVisible(notNull(link, "link"));
+        if (component instanceof AjaxSubmitLink submit) {
+            PendingForms.of(tester).checkAjaxSubmitLink(link, submit);
+        } else if (component instanceof IAjaxLink || component instanceof AjaxFallbackLink<?>) {
+            var behaviors = WicketTesterHelper.findAjaxEventBehaviors(component, "click");
+            executeAjax(link, component, behaviors, () -> tester.clickLink(component));
+            return;
+        } else if (component instanceof SubmitLink submit) {
+            PendingForms.of(tester).checkSubmit(link, component, submit.getForm());
+        }
         delegate(link, component, () -> tester.clickLink(component));
     }
 
@@ -99,18 +112,54 @@ public final class WicketTestkit {
     /// kit.ajax(locate(WebMarkupContainer.class).withId("row").inRowOf(order), "dblclick");
     /// ```
     ///
-    /// It sends no form input. For a form field with an `AjaxFormComponentUpdatingBehavior`, use
-    /// [FormHelper#ajax(Locator, String)], which sends the field's new input; this method would
-    /// leave the field's model empty.
+    /// The event uses the current request, including pending form input. A field update
+    /// without prepared input can empty the field. Use [FormHelper#ajax(Locator, String)]
+    /// to prepare the input and fire the event together.
+    ///
+    /// Only the first matching behavior receives pending input. A field update checks the
+    /// inner fields its behavior processes. Each submission checks the receiving root form
+    /// and the marker WicketTester adds for the triggering component. The testkit checks
+    /// input names up front. For later submissions it rechecks the names and tests for a
+    /// missing value after earlier behaviors run. Their changes stand if a conflict appears.
     ///
     /// @param component the locator of the component
     /// @param event the event, such as `click` or `change`
-    /// @throws AssertionError also if the component has no Ajax behavior for the event
+    /// @throws AssertionError also if the component has no Ajax behavior for the event or the
+    ///     event would mix inputs from different components
     public void ajax(Locator<?> component, String event) {
         notNull(event, "event");
         var located = locateVisible(notNull(component, "component"));
-        requireAjaxBehavior(component, located, event);
-        delegate(component, located, () -> tester.executeAjaxEvent(located, event));
+        var behaviors = requireAjaxBehaviors(component, located, event);
+        executeAjax(component, located, behaviors, () -> tester.executeAjaxEvent(located, event));
+    }
+
+    private void executeAjax(Locator<?> locator, Component action, List<AjaxEventBehavior> behaviors,
+            Runnable dispatch) {
+        // Reject known conflicts before sending even the first request.
+        var pending = PendingForms.of(tester);
+        boolean laterSubmit = false;
+        for (int i = 0; i < behaviors.size(); i++) {
+            var behavior = behaviors.get(i);
+            pending.checkAjax(locator, action, behavior, i == 0 ? PendingForms.Input.CURRENT : PendingForms.Input.FRESH);
+            laterSubmit |= i > 0 && behavior instanceof AjaxFormSubmitBehavior;
+        }
+        if (!laterSubmit) {
+            delegate(locator, action, dispatch);
+            return;
+        }
+
+        // Follow WicketTester's dispatch order, checking each later submit against
+        // the tree left by the preceding request. The locator already checked visibility.
+        if (!action.isEnabledInHierarchy()) {
+            throw new AssertionError(prefix(locator, action) + "the component is not enabled in hierarchy");
+        }
+        for (int i = 0; i < behaviors.size(); i++) {
+            var behavior = behaviors.get(i);
+            if (i > 0 && behavior instanceof AjaxFormSubmitBehavior) {
+                PendingForms.of(tester).checkAjax(locator, action, behavior, PendingForms.Input.CURRENT);
+            }
+            delegate(locator, action, () -> tester.executeBehavior(behavior));
+        }
     }
 
     /// Starts filling in a form, from its current values, as `WicketTester.newFormTester` does.
@@ -124,66 +173,11 @@ public final class WicketTestkit {
     ///
     /// @param form the locator of the form
     /// @return a helper that locates fields and buttons inside that form
-    /// @throws AssertionError also if another form in this request shares an input name
+    /// @throws AssertionError also if an input name or submit marker conflicts with another
+    ///     component in this form or with a pending form
     public FormHelper form(@SuppressWarnings("rawtypes") Locator<? extends Form> form) {
         var located = (Form<?>) locateVisible(notNull(form, "form"));
-        var pending = pendingForms();
-        var current = pending.helpers.get(located);
-        if (current != null) {
-            return current;
-        }
-        var names = pending.checkInputs(form, located);
-        var formTester = delegateAndGet(form, located, () -> tester.newFormTester(located.getPageRelativePath()));
-        var helper = new FormHelper(tester, form, located, formTester);
-        pending.helpers.put(located, helper);
-        names.forEach(name -> pending.owners.put(name, located));
-        return helper;
-    }
-
-    private PendingForms pendingForms() {
-        var cycle = tester.getRequestCycle();
-        var pending = cycle.getMetaData(FORM_HELPERS);
-        // setRequest can replace the request within a cycle.
-        if (pending == null || pending.request != tester.getRequest()) {
-            pending = new PendingForms(tester.getRequest());
-            cycle.setMetaData(FORM_HELPERS, pending);
-        }
-        return pending;
-    }
-
-    private static final class PendingForms {
-        private final Object request;
-        private final Map<Form<?>, FormHelper> helpers = new IdentityHashMap<>();
-        private final Map<String, Form<?>> owners = new HashMap<>();
-
-        PendingForms(Object request) {
-            this.request = request;
-        }
-
-        /// FormTester immediately writes field values under names relative to the root form.
-        /// Wicket also interprets a parameter named after a submit link as a button press.
-        List<String> checkInputs(Locator<?> locator, Form<?> form) {
-            var names = new ArrayList<String>();
-            form.visitChildren((child, visit) -> {
-                String name;
-                if (child instanceof IFormSubmittingComponent submitter) {
-                    name = submitter.getInputName();
-                } else if (child instanceof FormComponent<?> field && field.isVisibleInHierarchy()
-                        && field.isEnabledInHierarchy()) {
-                    name = field.getInputName();
-                } else {
-                    return;
-                }
-                var other = owners.get(name);
-                if (other != null) {
-                    throw new AssertionError(prefix(locator, form) + "input " + Words.value(name)
-                        + " is shared with the form at " + other.getPageRelativePath()
-                        + ". Submit one form per request.");
-                }
-                names.add(name);
-            });
-            return names;
-        }
+        return PendingForms.of(tester).open(form, located);
     }
 
     /// Starts filling in the form with a `wicket:id`, as [#form(Locator)] does with
@@ -282,8 +276,8 @@ public final class WicketTestkit {
         delegate(component, located, () -> tester.assertModelValue(located.getPageRelativePath(), expected));
     }
 
-    /// Asserts the messages a feedback panel shows and their level: exactly the given messages,
-    /// in any order, counting repeats, and every one at that level. Give validation errors as
+    /// Asserts the messages in a feedback panel's filtered model. It must contain exactly the
+    /// given messages in any order, counting repeats, all at the given level. Give validation errors as
     /// their displayed text. A message at another level fails, so "Order saved." shown as an
     /// error doesn't pass as info.
     ///
@@ -293,19 +287,23 @@ public final class WicketTestkit {
     /// kit.assertFeedback(locate(FeedbackPanel.class), SUCCESS, "Order saved.");
     /// ```
     ///
-    /// The panel's messages are the ones it shows, so a `FencedFeedbackPanel` counts only those
-    /// inside its fence.
+    /// A `FencedFeedbackPanel` counts only messages inside its fence. The model includes
+    /// messages beyond the panel's `setMaxMessages` display limit. To check the displayed rows
+    /// of a standard feedback panel, use [#assertRows] on its `messages` list view.
     ///
     /// @param panel the locator of the feedback panel
     /// @param level the level, one of `FeedbackMessage.DEBUG`, `INFO`, `SUCCESS`, `WARNING`,
     ///     `ERROR` and `FATAL`
-    /// @param expectedMessages every message the panel should show, at least one
+    /// @param expectedMessages every expected message in the filtered model, at least one
     /// @throws IllegalArgumentException if the level is none of these or there are no messages;
     ///     use [#assertNoFeedback(Locator)] to assert that there are none
     public void assertFeedback(Locator<? extends FeedbackPanel> panel, int level,
             Serializable... expectedMessages) {
         notNull(panel, "panel");
-        var expected = expectedFeedback(level, expectedMessages, "assertNoFeedback(panel)");
+        assertPanelFeedback(panel, level, expectedFeedback(level, expectedMessages, "assertNoFeedback(panel)"));
+    }
+
+    private void assertPanelFeedback(Locator<? extends FeedbackPanel> panel, int level, Serializable[] expected) {
         var located = (FeedbackPanel) locateVisible(panel);
         var messages = located.getFeedbackMessagesModel().getObject();
         delegate(panel, located, () -> tester.assertFeedback(located.getPageRelativePath(),
@@ -313,8 +311,101 @@ public final class WicketTestkit {
         requireFeedback(panel, located, level, expected, messages);
     }
 
-    /// Asserts that a feedback panel shows no messages, at any level, as `WicketTester.assertFeedback`
-    /// does without messages.
+    /// Checks the filtered model of the only visible feedback panel, as
+    /// [#assertFeedback(Locator, int, Serializable...)] does with `locate(FeedbackPanel.class).visible()`.
+    ///
+    /// ```java
+    /// kit.assertFeedback(ERROR, "Payment failed.", "Customer is blocked.");
+    /// ```
+    ///
+    /// @param level the required [FeedbackMessage] level
+    /// @param expectedMessages every expected message, at least one
+    /// @throws AssertionError if the page has no visible panel or several, or the messages differ
+    /// @throws IllegalArgumentException if the level is unknown or no messages are given
+    public void assertFeedback(int level, Serializable... expectedMessages) {
+        assertPanelFeedback(VISIBLE_PANEL, level, expectedFeedback(level, expectedMessages, "assertNoFeedback()"));
+    }
+
+    /// Calls [#assertFeedback(int, Serializable...)] with `DEBUG` on the only visible panel.
+    ///
+    /// ```java
+    /// kit.assertDebug("Cache refreshed.");
+    /// ```
+    ///
+    /// @param expectedMessages every expected message, at least one
+    public void assertDebug(Serializable... expectedMessages) {
+        assertFeedback(FeedbackMessage.DEBUG, expectedMessages);
+    }
+
+    /// Calls [#assertFeedback(int, Serializable...)] with `INFO` on the only visible panel.
+    ///
+    /// ```java
+    /// kit.assertInfo("Order received.");
+    /// ```
+    ///
+    /// @param expectedMessages every expected message, at least one
+    public void assertInfo(Serializable... expectedMessages) {
+        assertFeedback(FeedbackMessage.INFO, expectedMessages);
+    }
+
+    /// Calls [#assertFeedback(int, Serializable...)] with `SUCCESS` on the only visible panel.
+    ///
+    /// ```java
+    /// kit.assertSuccess("Order saved.");
+    /// ```
+    ///
+    /// @param expectedMessages every expected message, at least one
+    public void assertSuccess(Serializable... expectedMessages) {
+        assertFeedback(FeedbackMessage.SUCCESS, expectedMessages);
+    }
+
+    /// Calls [#assertFeedback(int, Serializable...)] with `WARNING` on the only visible panel.
+    ///
+    /// ```java
+    /// kit.assertWarning("Stock is low.");
+    /// ```
+    ///
+    /// @param expectedMessages every expected message, at least one
+    public void assertWarning(Serializable... expectedMessages) {
+        assertFeedback(FeedbackMessage.WARNING, expectedMessages);
+    }
+
+    /// Calls [#assertFeedback(int, Serializable...)] with `ERROR` on the only visible panel.
+    ///
+    /// ```java
+    /// kit.assertError("Payment failed.");
+    /// ```
+    ///
+    /// @param expectedMessages every expected message, at least one
+    public void assertError(Serializable... expectedMessages) {
+        assertFeedback(FeedbackMessage.ERROR, expectedMessages);
+    }
+
+    /// Calls [#assertFeedback(int, Serializable...)] with `FATAL` on the only visible panel.
+    ///
+    /// ```java
+    /// kit.assertFatal("Service unavailable.");
+    /// ```
+    ///
+    /// @param expectedMessages every expected message, at least one
+    public void assertFatal(Serializable... expectedMessages) {
+        assertFeedback(FeedbackMessage.FATAL, expectedMessages);
+    }
+
+    /// Checks that the only visible feedback panel has an empty filtered model.
+    /// If there are several visible panels, use [#assertNoFeedback(Locator)].
+    ///
+    /// ```java
+    /// kit.assertNoFeedback();
+    /// ```
+    ///
+    /// @throws AssertionError if the page has no visible panel or several, or the model has messages
+    public void assertNoFeedback() {
+        assertNoFeedback(VISIBLE_PANEL);
+    }
+
+    /// Asserts that a feedback panel's filtered model is empty at every level, regardless
+    /// of the display limit, as `WicketTester.assertFeedback` does without messages.
     ///
     /// ```java
     /// kit.assertNoFeedback(locate(FeedbackPanel.class));
@@ -413,7 +504,9 @@ public final class WicketTestkit {
     }
 
     /// Compares a repeater's rows with an example table. The header names the `wicket:id`s to
-    /// read in every row, and each further line the texts one row should show, in the rows' order.
+    /// read in every row. Each further line holds the expected cell texts for one row.
+    /// A `ListView` follows item index order even when it reuses items. Other repeaters
+    /// follow component tree order, which can differ from a custom rendering order.
     ///
     /// ```java
     /// kit.assertRows(locate(ListView.class).withId("orders"), """
@@ -461,8 +554,35 @@ public final class WicketTestkit {
         return notNull(locator, "locator").one(page());
     }
 
-    /// Returns the page-relative path of the component a locator finds, for any `WicketTester`
-    /// method this class doesn't wrap.
+    /// Returns every match on the last rendered page, as [Locator#all] does.
+    ///
+    /// ```java
+    /// List<Label> customers = kit.all(locate(Label.class).withId("customer"));
+    /// ```
+    ///
+    /// @param locator the locator
+    /// @param <T> the type of the components
+    /// @return all matches in component tree order, empty if none match
+    public <T extends Component> List<T> all(Locator<T> locator) {
+        return notNull(locator, "locator").all(page());
+    }
+
+    /// Checks for a match on the last rendered page, stopping at the first one.
+    ///
+    /// ```java
+    /// boolean canContinue = kit.exists(locate(Link.class).withId("next").visible().enabled());
+    /// ```
+    ///
+    /// @param locator the locator
+    /// @return whether the locator matches at least one component
+    public boolean exists(Locator<?> locator) {
+        return notNull(locator, "locator").existsIn(page());
+    }
+
+    /// Returns the page-relative path of the component a locator finds, for `WicketTester`
+    /// methods this class doesn't wrap. After `startComponentInPage(Class)`, WicketTester
+    /// prefixes the started component's own path. To inspect that component, use [#one]
+    /// or start it with an instance instead.
     ///
     /// ```java
     /// tester.assertComponent(kit.pathOf(locate(Panel.class).withId("details")), DetailsPanel.class);
@@ -474,11 +594,19 @@ public final class WicketTestkit {
         return locate(notNull(locator, "locator")).getPageRelativePath();
     }
 
-    /// The repeater's rows as a table, with the cell texts of the components with the ids.
+    /// ListView renders by index. With item reuse, a newly added lower index can come
+    /// after a higher one in the component tree. Wicket's sorted iterator works on a copy.
+    private static Iterable<Component> orderedRows(AbstractRepeater repeater) {
+        if (repeater instanceof ListView<?> list && list.getReuseItems()) {
+            return () -> list.iterator(Comparator.comparingInt(row -> ((ListItem<?>) row).getIndex()));
+        }
+        return repeater;
+    }
+
     /// The visible rows, with the cell texts of their components with the ids.
     private static Table rowsOf(Locator<?> repeater, AbstractRepeater located, List<String> ids) {
         var rows = new ArrayList<List<String>>();
-        for (var row : located) {
+        for (var row : orderedRows(located)) {
             if (row.isVisibleInHierarchy()) {
                 var where = prefix(repeater, located) + "row " + (rows.size() + 1) + " (at " + row.getPageRelativePath()
                     + ") has ";
@@ -627,14 +755,14 @@ public final class WicketTestkit {
         return component;
     }
 
-    /// Returns how many behaviors WicketTester will execute, failing if it would do nothing.
-    static int requireAjaxBehavior(Locator<?> locator, Component component, String event) {
-        int count = WicketTesterHelper.findAjaxEventBehaviors(component, event).size();
-        if (count == 0) {
+    /// Returns the behaviors WicketTester will execute, failing if it would do nothing.
+    static List<AjaxEventBehavior> requireAjaxBehaviors(Locator<?> locator, Component component, String event) {
+        var behaviors = WicketTesterHelper.findAjaxEventBehaviors(component, event);
+        if (behaviors.isEmpty()) {
             throw new AssertionError(prefix(locator, component)
                 + "the component has no Ajax behavior for the event \"" + event + "\"");
         }
-        return count;
+        return behaviors;
     }
 
     /// Runs the WicketTester or FormTester method that does the job for the component, and puts

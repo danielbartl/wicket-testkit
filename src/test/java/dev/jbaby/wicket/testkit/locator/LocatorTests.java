@@ -1,5 +1,6 @@
 package dev.jbaby.wicket.testkit.locator;
 
+import static dev.jbaby.wicket.testkit.locator.Locator.byLabel;
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
@@ -15,6 +16,7 @@ import dev.jbaby.wicket.testkit.fixtures.UserPanel;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
@@ -483,6 +485,28 @@ class LocatorTests {
                 .containsExactly("search:terms");
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {
+            "Search <!-- internal note --> term",
+            "Search <!-- a > b\n<b>hidden</b> --> term",
+            "Search <b @click=\"toggle\">term</b>",
+            "Search <b [title]=\"a > b\">term</b>",
+            "Search <b (change)='toggle()' [(ngModel)]='query'>term</b>",
+            "Search <b data-id=term class='field' hidden>term</b>"
+        })
+        @DisplayName("R2.13 label text omits comments and tags with framework attributes")
+        void givenMarkupInALabel_whenLocatingByItsText_thenTheFieldMatches(String markup) {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<String>("query").setLabel(Model.of(markup)));
+
+            // when
+            var matches = paths(locate(TextField.class).withLabel("Search term").all(root));
+
+            // then
+            assertThat(matches).containsExactly("query");
+        }
+
         @Test
         @DisplayName("R2.13 a plain-text label is compared as it is written")
         void givenAPlainTextLabelWithAngleBrackets_whenLocatingByIt_thenItMatches() {
@@ -495,6 +519,36 @@ class LocatorTests {
 
             // then
             assertThat(matches).containsExactly("age");
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"&#x1F600;", "&#X1f600;", "&#128512;", "&#000128512;"})
+        @DisplayName("R2.13 decimal and hexadecimal references can name supplementary Unicode characters")
+        void givenASupplementaryCharacterReference_whenLocatingByText_thenTheWholeCharacterMatches(String entity) {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<String>("query").setLabel(Model.of("A&amp;B <b>" + entity + "</b>")));
+
+            // when
+            var found = locate(TextField.class).withLabel("A&B 😀").all(root);
+
+            // then
+            assertThat(paths(found)).containsExactly("query");
+        }
+
+        @Test
+        @DisplayName("R2.13 label references decode only once and out-of-range values stay literal")
+        void givenEscapedAndInvalidReferences_whenDecodingText_thenTheyStayLiteral() {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<String>("query").setLabel(
+                Model.of("&amp;#x1F600; &amp; &#x110000; &#999999999999999999999;")));
+
+            // when
+            var found = locate(TextField.class).withLabel("&#x1F600; & &#x110000; &#999999999999999999999;").all(root);
+
+            // then
+            assertThat(paths(found)).containsExactly("query");
         }
 
         @Test
@@ -511,6 +565,23 @@ class LocatorTests {
             assertThat(matches).isEmpty();
         }
 
+        @ParameterizedTest
+        @ValueSource(strings = {"<x + 1 and >0", "<x - y and >0", "<x && y >0", "<x * y and >0"})
+        @DisplayName("R2.13 comparison expressions with operators are not markup attributes")
+        void givenAnExpressionInALabel_whenMatchingItsText_thenTheExpressionIsPreserved(String expression) {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<String>("offset").setLabel(Model.of("<b>Offset</b> " + expression)));
+
+            // when
+            var full = byLabel("Offset " + expression).all(root);
+            var shortened = byLabel("Offset 0").all(root);
+
+            // then
+            assertThat(paths(full)).containsExactly("offset");
+            assertThat(shortened).isEmpty();
+        }
+
         @Test
         @DisplayName("R2.13 formatted labels keep comparison signs in their text")
         void givenATagWithAQuotedAngleBracket_whenLocatingByText_thenOnlyMarkupIsRemoved() {
@@ -523,6 +594,36 @@ class LocatorTests {
 
             // then
             assertThat(matches).containsExactly("age");
+        }
+
+        @Test
+        @DisplayName("R2.15 byLabel matches a form component by its markup label and can be refined")
+        void givenAFormattedLabel_whenLocatingByLabel_thenTheFieldMatches() {
+            // given
+            var formPage = orderFormPage();
+
+            // when
+            var field = byLabel("Terms & conditions").visible().one(formPage);
+
+            // then
+            assertThat(field).isSameAs(formPage.get("search:terms"));
+        }
+
+        @Test
+        @DisplayName("R2.15 byLabel retains the form component type and reports ambiguity")
+        void givenTwoCustomerFields_whenLocatingByLabel_thenTheFailureNamesBoth() {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<>("first").setLabel(Model.of("Customer")));
+            root.add(new TextField<>("second").setLabel(Model.of("Customer")));
+
+            // when
+            var failure = catchThrowable(() -> byLabel("Customer").one(root));
+
+            // then
+            assertThat(failure).isInstanceOf(AssertionError.class)
+                .hasMessageContaining("FormComponent").hasMessageContaining("Customer")
+                .hasMessageContaining("first").hasMessageContaining("second");
         }
 
         @Test
@@ -807,6 +908,7 @@ class LocatorTests {
             return Stream.of(
                 arguments(named("locate(null)", (ThrowingCallable) () -> locate(null)), "type"),
                 arguments(named("withId(null)", (ThrowingCallable) () -> labels.withId(null)), "id"),
+                arguments(named("byLabel(null)", (ThrowingCallable) () -> byLabel(null)), "text"),
                 arguments(named("withLabel(null)", (ThrowingCallable) () -> labels.withLabel(null)), "text"),
                 arguments(named("named(null)", (ThrowingCallable) () -> labels.named(null)), "name"),
                 arguments(named("withModelObject(null, predicate, description)",
@@ -846,6 +948,85 @@ class LocatorTests {
 
             // then
             assertThat(failure).isInstanceOf(NullPointerException.class).hasMessageContaining(parameter);
+        }
+
+        @ParameterizedTest
+        @ValueSource(booleans = {true, false})
+        @DisplayName("R4.4 matching sees only the requested model object in either refinement order")
+        void givenMixedModelTypes_whenCombiningMatchingAndModelEquality_thenThePredicateSeesOnlyNumbers(
+                boolean matchingFirst) {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new Label("title", "Orders"), new Label("quantity", 3));
+            Predicate<Label> positive = label -> (Integer) label.getDefaultModelObject() > 0;
+            var labels = locate(Label.class);
+            var locator = matchingFirst
+                ? labels.matching(positive, "is positive").withModelObject(3)
+                : labels.withModelObject(3).matching(positive, "is positive");
+
+            // when
+            var result = locator.one(root);
+
+            // then
+            assertThat(result.getId()).isEqualTo("quantity");
+        }
+
+        @Test
+        @DisplayName("R4.4 matching predicates keep their order and stop at the first rejection")
+        void givenMultiplePredicates_whenTheSecondRejects_thenTheThirdIsNeverCalled() {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new Label("quantity", 3));
+            var checked = new ArrayList<String>();
+            var locator = locate(Label.class)
+                .matching(c -> checked.add("first"), "passes the first check")
+                .matching(c -> !checked.add("second"), "fails the second check")
+                .matching(c -> checked.add("third"), "passes the third check");
+
+            // when
+            var found = locator.existsIn(root);
+
+            // then
+            assertThat(found).isFalse();
+            assertThat(checked).containsExactly("first", "second");
+        }
+
+        @Test
+        @DisplayName("R4.4 model predicates follow labels and equality, even while explaining a failure")
+        void givenUnrelatedFields_whenLocatingByModelPredicateFirst_thenOnlyMatchingValuesAreTested() {
+            // given
+            var root = new WebMarkupContainer("root");
+            root.add(new TextField<>("other", Model.of(3)).setLabel(Model.of("Other")));
+            root.add(new TextField<>("quantity", Model.of(4)).setLabel(Model.of("Quantity")));
+            var checked = new ArrayList<Integer>();
+            var locator = locate(TextField.class).withModelObject(Integer.class, checked::add, "is recorded")
+                .withModelObject(3).withLabel("Quantity");
+
+            // when
+            var failure = catchThrowable(() -> locator.one(root));
+
+            // then
+            assertThat(failure).isInstanceOf(AssertionError.class);
+            assertThat(checked).isEmpty();
+        }
+
+        @Test
+        @DisplayName("R4.4 row predicates skip components with the wrong type or id even in diagnostics")
+        void givenOtherChildrenInARow_whenLocatingByRowPredicateFirst_thenThePredicateIsSkipped() {
+            // given
+            var root = new WebMarkupContainer("root");
+            var row = new ListItem<>(0, Model.of(42));
+            row.add(new Label("title", "Orders"), new WebMarkupContainer("quantity"));
+            root.add(row);
+            var checked = new ArrayList<Integer>();
+            var locator = locate(Label.class).inRowOf(Integer.class, checked::add, "is recorded").withId("quantity");
+
+            // when
+            var failure = catchThrowable(() -> locator.one(root));
+
+            // then
+            assertThat(failure).isInstanceOf(AssertionError.class);
+            assertThat(checked).isEmpty();
         }
 
         @Test

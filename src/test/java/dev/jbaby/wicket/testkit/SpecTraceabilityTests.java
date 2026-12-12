@@ -3,6 +3,7 @@ package dev.jbaby.wicket.testkit;
 import static java.util.stream.Collectors.counting;
 import static java.util.stream.Collectors.groupingBy;
 import static java.util.stream.Collectors.toCollection;
+import static java.util.stream.Collectors.toMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
@@ -11,6 +12,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +20,7 @@ import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
@@ -33,25 +36,23 @@ import org.junit.jupiter.api.TestFactory;
 class SpecTraceabilityTests {
 
     static final Path MAIN = Path.of("src/main/java");
-    static final Path TEST = Path.of("src/test/java");
 
     static final Pattern REQUIREMENT = Pattern.compile(
         "^\\s*///\\s*-\\s*(R\\d+\\.\\d+)\\b", Pattern.MULTILINE);
-    static final Pattern TESTED = Pattern.compile(
-        "@(?:[\\w.]+\\.)?DisplayName\\(\\s*\"(R\\d+\\.\\d+)\\b");
+    static final Pattern TESTED = Pattern.compile("^(R\\d+\\.\\d+)\\b");
 
     /// One test per package with a spec or with tests naming ids.
     @TestFactory
     Stream<DynamicTest> givenEachPackage_whenComparingItsSpecWithItsTests_thenTheyMatch() {
-        var packages = new TreeSet<Path>();
-        packages.addAll(packagesWithIds(MAIN, REQUIREMENT));
-        packages.addAll(packagesWithIds(TEST, TESTED));
-        return packages.stream().map(pkg -> dynamicTest(packageName(pkg), () -> {
+        var specs = declaredIds();
+        var tests = testedIds();
+        var packages = new TreeSet<>(specs.keySet());
+        packages.addAll(tests.keySet());
+        return packages.stream().map(name -> dynamicTest(name, () -> {
             // given
-            var name = packageName(pkg);
-            var declared = declaredIds(MAIN.resolve(pkg));
+            var declared = specs.getOrDefault(name, List.of());
             var required = new TreeSet<>(declared);
-            var tested = testedIds(TEST.resolve(pkg));
+            var tested = tests.getOrDefault(name, Set.of());
 
             // when
             var untested = without(required, tested);
@@ -71,38 +72,33 @@ class SpecTraceabilityTests {
         return String.join(".", StreamSupport.stream(pkg.spliterator(), false).map(Path::toString).toList());
     }
 
-    /// The packages, relative to `root`, with a file directly in them that contains an id.
-    static Set<Path> packagesWithIds(Path root, Pattern pattern) {
-        try (var files = Files.walk(root)) {
-            return files
-                .filter(file -> file.toString().endsWith(".java"))
-                .filter(file -> !matches(pattern, file).isEmpty())
-                .map(file -> root.relativize(file.getParent()))
-                .collect(toCollection(TreeSet::new));
+    /// Keep duplicate declarations so the comparison can report them.
+    static Map<String, List<String>> declaredIds() {
+        try (var files = Files.walk(MAIN)) {
+            return files.filter(file -> file.endsWith("package-info.java"))
+                .collect(toMap(file -> packageName(MAIN.relativize(file.getParent())),
+                    file -> matches(REQUIREMENT, file)));
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
     }
 
-    /// Every id in the package's spec, in order and with duplicates.
-    static List<String> declaredIds(Path dir) {
-        var spec = dir.resolve("package-info.java");
-        return Files.isRegularFile(spec) ? matches(REQUIREMENT, spec) : List.of();
-    }
-
-    /// The ids that tests directly in the package name, not those of tests in subpackages.
-    static Set<String> testedIds(Path dir) {
-        if (!Files.isDirectory(dir)) {
-            return Set.of();
+    /// Use the compiled methods already imported for the architecture checks. A display
+    /// name in a comment or a string literal cannot stand in for a test.
+    static Map<String, Set<String>> testedIds() {
+        var tested = new HashMap<String, Set<String>>();
+        for (var type : ArchitectureTests.TESTS) {
+            for (var method : type.getMethods()) {
+                if (ArchitectureTests.isTest(method) && method.isAnnotatedWith(DisplayName.class)) {
+                    var name = method.getAnnotationOfType(DisplayName.class).value();
+                    var match = TESTED.matcher(name);
+                    if (match.find()) {
+                        tested.computeIfAbsent(type.getPackageName(), key -> new TreeSet<>()).add(match.group(1));
+                    }
+                }
+            }
         }
-        try (var files = Files.list(dir)) {
-            return files
-                .filter(file -> file.toString().endsWith(".java"))
-                .flatMap(file -> matches(TESTED, file).stream())
-                .collect(toCollection(TreeSet::new));
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        return tested;
     }
 
     static List<String> matches(Pattern pattern, Path file) {

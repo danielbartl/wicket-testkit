@@ -33,12 +33,16 @@ use 0.2.0.
 <dependency>
     <groupId>dev.jbaby</groupId>
     <artifactId>wicket-testkit</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
     <scope>test</scope>
 </dependency>
 ```
 
-Gradle: `testImplementation("dev.jbaby:wicket-testkit:0.3.0")`
+Gradle: `testImplementation("dev.jbaby:wicket-testkit:0.4.0")`
+
+See [what changed in 0.4.0](docs/releases/v0.4.0.md) and
+[how to upgrade from 0.3.0](#upgrading-from-030). The [bundled skill](wicket-testkit/SKILL.md)
+includes examples for writing Wicket tests with Claude Code.
 
 ## Locating components
 
@@ -79,6 +83,10 @@ boolean any = locate(Link.class).withId("next").existsIn(page);
 A locator doesn't filter by visibility unless you call `visible()`. That way the same locator
 works for asserting that something is invisible.
 
+A locator checks row predicates, labels, model equality, model predicates and then
+`matching` after the structural checks. Multiple `matching` predicates run in the order you
+added them.
+
 Give a locator a name in your domain's words, and its failure messages start with that name:
 
 ```java
@@ -96,10 +104,9 @@ works on any component tree.
 
 ## Acting and asserting
 
-`WicketTestkit` wraps the `WicketTester` you already have and leaves it usable as before. Every
-method resolves its locator against the last rendered page to exactly one component. It then
-hands that component to the matching `WicketTester` method (shown in the comments below), so
-Wicket's own behaviour applies unchanged.
+`WicketTestkit` wraps the `WicketTester` you already have. Actions and single-component
+assertions require exactly one match on the last rendered page. The comments below name
+the corresponding `WicketTester` methods.
 
 ```java
 WicketTestkit kit = WicketTestkit.of(tester);
@@ -129,9 +136,26 @@ error is a different message to the user, so it fails:
 a visible FeedbackPanel (at feedback): expected only INFO messages, but found ERROR "Order saved."
 ```
 
-Both feedback assertions compare messages in any order and count each occurrence. Give
-validation errors as their displayed text, whether you assert on the panel or on the field.
-`assertNoFeedback` and `assertNoFeedbackOn` assert that there are none, at any level.
+`assertFeedback` and `assertNoFeedback` check the panel's filtered message model.
+A fence restricts that model. A display limit such as `setMaxMessages(1)` only affects the
+list view. To check which messages a standard panel displays, use
+[`assertRows` on its message list](https://danielbartl.github.io/wicket-testkit/guide.html#feedback).
+
+Both feedback assertions accept messages in any order. They count each occurrence
+and accept validation errors as displayed text on both panels and fields.
+
+**Feedback shortcuts.** When exactly one feedback panel is visible, you can omit
+its locator. These two assertions check the same messages at the same level.
+
+```java
+kit.assertFeedback(ERROR, "Payment failed.", "Customer is blocked.");
+kit.assertError("Payment failed.", "Customer is blocked.");
+```
+
+The other levels have `assertDebug`, `assertInfo`, `assertSuccess`, `assertWarning` and
+`assertFatal`. Use `kit.assertNoFeedback()` for an empty panel. All these shortcuts fail
+if there are zero or multiple visible panels. Pass a panel locator to `assertFeedback`
+or `assertNoFeedback` to select a specific panel.
 
 For any `WicketTester` method without a counterpart here, `pathOf` gives you the path, and for any
 other check, `one` gives you the component:
@@ -139,6 +163,15 @@ other check, `one` gives you the component:
 ```java
 tester.assertComponent(kit.pathOf(locate(Panel.class).withId("details")), DetailsPanel.class);
 assertThat(kit.one(locate(TextField.class).withId("customer")).isRequired()).isTrue();
+```
+
+`kit.all` returns the matches in component tree order, including an empty list
+if none match. `kit.exists` stops at the first match. Both use the last rendered page
+and include hidden components unless the locator specifies `visible()`.
+
+```java
+List<Label> customers = kit.all(locate(Label.class).withId("customer"));
+boolean canContinue = kit.exists(locate(Link.class).withId("next").visible().enabled());
 ```
 
 ### Forms
@@ -161,6 +194,16 @@ Every method takes a locator as well, for a field you find by its label or a but
 kit.form("order").set(locate(TextField.class).withLabel("Customer"), "Globex");
 ```
 
+Use `byLabel` when the field's label identifies it within the form.
+It returns a `Locator<FormComponent<?>>`. Keep the typed locator when the type
+matters, for example `locate(CheckBox.class).withLabel("Gift wrap")` for `check`.
+
+```java
+import static dev.jbaby.wicket.testkit.locator.Locator.byLabel;
+
+kit.form("order").set(byLabel("Customer"), "Globex").submit("save");
+```
+
 `choose` selects the choice that equals the one you give, so the test keeps working when the
 choices are reordered; if the field has no such choice, the failure lists the ones it has. It
 works on a `DropDownChoice`, a `RadioChoice` and any other choice field, and on a `RadioGroup`,
@@ -178,21 +221,45 @@ kit.form("order").choose("country", Country.class, c -> c.code().equals("DE"), "
 If you pass your own entity anyway, the failure says that one of the choices shows the same but
 isn't equal, so `Country` may not implement `equals`, and suggests choosing by a predicate.
 
-`submit()` submits without a button. `submit(button)` requires an `IFormSubmittingComponent`,
-whether found by id or locator. It uses Ajax for an `AjaxButton` or `AjaxSubmitLink`.
+Use `submit()` for a root form. For a nested form, use a button targeting that form, such as
+`kit.form("billing").submit("save")`. Without a button Wicket can process the parent with
+missing input, so the helper rejects that call. `submit(button)` requires an
+`IFormSubmittingComponent` targeting this form and uses Ajax for an `AjaxButton` or
+`AjaxSubmitLink`. Calling `set` on a button fails because Wicket would treat it as a click.
 
-To fire an Ajax event on a field, such as "change" for an `AjaxFormComponentUpdatingBehavior`, use
-the form helper's `ajax`. It sends the values set so far, so the behavior sees the new input.
-(`kit.ajax` sends no form input, and would leave the field's model empty.)
+For an `AjaxFormComponentUpdatingBehavior` on the field you edit, use `setAndAjax` or
+`chooseAndAjax`. They check the event before changing pending input. Each call sends
+one request, so get a fresh helper for the next field. Pass a locator or an id and put
+the event last.
 
 ```java
-kit.form("order").choose("country", "Germany").ajax("country", "change");
+kit.form("order").setAndAjax(byLabel("Customer"), "Globex", "blur");
+kit.form("order").chooseAndAjax("country", "Germany", "change");
 ```
+
+For an entity, use the predicate overload of `chooseAndAjax` with the same arguments
+as `choose` followed by the event. Use `form.ajax(component, event)` to fire an event
+on a different component with the values prepared so far. `kit.ajax` uses the current
+request. Without prepared input, a field update can empty the field.
 
 A form helper lives for one request. Page objects that call `WicketTestkit.of(tester)` separately
 share the same helper for a given form. If two forms share an input name, finish the first
-request before opening the second helper. The testkit rejects the second helper to protect the
-pending input. After a submit, an Ajax event or any other request, call `kit.form(...)` again.
+request before opening the second helper. This includes names Wicket treats as button presses,
+such as `save` and `save.x`, even for a submit link outside the form. The testkit
+checks input names when opening a helper and before each edit, including edits to newly
+visible fields. Before submission it checks the whole receiving root form, even for nested
+forms. For Ajax submissions it follows the behavior's target and checks the extra marker
+WicketTester writes. For example, an empty check group cannot submit itself by Ajax if
+it would read that marker as a selection.
+
+An Ajax field update checks the field and the inner fields the behavior processes.
+`setAndAjax` and `chooseAndAjax` include the proposed edit in this check before writing it.
+Only the first behavior for a page event receives pending input. The testkit checks input
+names for all submissions up front. Just before each later submission it rechecks the names
+and uses the values left by earlier behaviors to check for a missing selection. If a conflict
+appears, earlier changes stand and the later request stops.
+After any request, call `kit.form(...)` again.
+
 For anything the helper doesn't offer, such as files, `formTester()` returns the `FormTester`
 behind it.
 
@@ -208,6 +275,9 @@ kit.assertRows(locate(ListView.class).withId("orders"), """
     | Globex   | shipped |
     """);
 ```
+
+`assertRows` checks a `ListView` in item index order even if `setReuseItems(true)`
+leaves the children in a different order. Other repeaters follow component tree order.
 
 A cell holds the component's model object as Wicket renders it, without escaping, so
 `O'Brien & Sons` is written as it reads. Hidden rows are left out, hidden components count as
@@ -250,8 +320,9 @@ Components of type Label:
   - orders:1:customerName (is not in the row of Order[id=99]; has id "customerName")
 ```
 
-A locator that matches several components lists them, followed by the refinements that would
-pick one, checked against the page:
+A locator that matches several components lists them and suggests refinements that would
+pick one. The testkit checks `.inside(...)` suggestions against the original
+matches without calling your predicates again.
 
 ```
 Expected exactly one match for an AjaxLink with id "ship" in OrdersPage, but found 3:
@@ -338,13 +409,14 @@ Name the locators in a page object with `named`, and failures speak the domain's
 
 - **Test scope only.** Production code that has to walk the component tree should use Wicket's
   own `visitChildren`.
-- **Exactly one.** Every action and assertion needs its locator to match exactly one component.
+- **Exactly one by default.** Actions and single-component assertions need exactly one match.
   Narrow it with `visible()`, `withId`, `inside` or `inRowOf`, and use `assertCount` for "none".
 - **Always the last rendered page.** Locators are resolved against the page the tester rendered
   last. To search a part of the page, use `inside`.
-- **The component under test itself.** After `tester.startComponentInPage(component)`, you can
-  locate everything inside the component, but not the component itself: WicketTester's paths
-  can't address it.
+- **The component under test itself.** Both overloads of `startComponentInPage` support
+  `kit.one` on the component itself and assertions on its descendants. Pass an instance for
+  path-based assertions on the component itself. With the class overload WicketTester
+  prefixes the component's own path with its id.
 - **Rows are `ListItem`s.** `inRowOf` covers `ListView` (including `PropertyListView` and
   `PageableListView`), `RefreshingView` and `DataView`, whose `Item` extends `ListItem`.
   `Loop` items and plain `RepeatingView` children are not rows; use `inside` or `matching`
@@ -355,6 +427,10 @@ Name the locators in a page object with `named`, and failures speak the domain's
 - **Several Ajax behaviors for one event.** WicketTester sends one request per behavior, and
   only the first receives the pending input. The form helper rejects ambiguous events and Ajax
   submit clicks before sending a request.
+- **Composite field updates.** The testkit checks Wicket's protected
+  `AjaxFormComponentUpdatingBehavior.updateInnerComponents` hook only when an inner field
+  conflicts with pending input. If module access prevents the check, the update fails
+  before sending a request. Ordinary radio options need no access to this hook.
 - **Disabled choices.** `choose` and `chooseMultiple` check Wicket's protected
   `AbstractChoice.isDisabled` hook. If module access prevents this check, selection fails.
   The helper cannot detect options disabled only in custom markup or JavaScript.
@@ -362,7 +438,8 @@ Name the locators in a page object with `named`, and failures speak the domain's
   `Radio` given its group in its constructor but placed elsewhere can't be chosen, as with
   `FormTester`.
 - **Labels.** `withLabel` sees a label set by `setLabel` or by a `<wicket:label>` in the markup.
-  A plain `<label wicket:for>` sets none.
+  A plain `<label wicket:for>` sets none. Decimal and hexadecimal character
+  references also match supplementary Unicode characters.
 - **Example tables name columns by `wicket:id`.** So `assertRows` can't compare a `DataTable`,
   whose cells all have the id `cell`.
 - **Ajax fallback buttons.** `AjaxFallbackButton` extends `Button`, so `FormTester`, and with it
@@ -371,6 +448,20 @@ Name the locators in a page object with `named`, and failures speak the domain's
 - **Plain articles.** Descriptions put `an` before any vowel letter, so a `UserPanel` comes out as
   `an UserPanel`.
 - **Wicket 11.** For Wicket 10, use 0.2.0. Wicket 9 and older are not supported.
+
+## Upgrading from 0.3.0
+
+Keep Wicket 11 and Java 21 or newer. The existing public methods are still available.
+Review these cases if a test changes behavior after the upgrade.
+
+- **Forms.** Helpers for the same tester share pending input. Finish a request before
+  preparing another form with overlapping input names. For a nested form, pass a button
+  that submits it. Use one matching Ajax behavior per form helper event.
+- **Feedback.** Expect each message as many times as it occurs. Use the displayed validation
+  text for both panels and fields. For an empty panel use `assertNoFeedback`.
+- **Rows.** Write expected `ListView` rows in item index order, even when Wicket reuses items.
+- **Locators.** Label and model checks run before `matching` predicates. Keep predicates
+  independent of side effects. Include comparison signs when matching labels such as `Age < 18 or > 65`.
 
 ## Upgrading from 0.2.0
 
@@ -392,8 +483,8 @@ compiles with `--release 21`, as Wicket 11 does, and builds on JDK 25:
 ```
 
 Each package's spec lives in its `package-info.java`, as EARS requirements with ids like `R2.3`.
-Every requirement has a test whose `@DisplayName` starts with its id, and `SpecTraceabilityTests`
-fails the build on any gap.
+`SpecTraceabilityTests` compares the ids with the `@DisplayName` prefixes of compiled test
+methods in the same package and fails the build on any gap.
 
 ## Credits
 

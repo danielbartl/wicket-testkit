@@ -11,6 +11,7 @@
 ///
 /// ## Operations
 /// - `locate`: start a locator for the components of a type (`Locator.locate`)
+/// - `by-label`: start a locator for form components by their label (`Locator.byLabel`)
 /// - `refine`: narrow a locator down (`Locator.withId`, `withLabel`, `withModelObject`,
 ///   `visible`, `enabled`, `inside`, `inRowOf`, `matching`)
 /// - `resolve-one`: the one matching component, or a failure (`Locator.one`)
@@ -80,14 +81,18 @@
 ///   _(why: entities that are loaded again for every request often equal only themselves, as
 ///   for rows in R3.4)_
 /// - R2.13 — The locator shall match a label as it is written, and also as text: without its
-///   markup tags, and with its character entities decoded. Comparison signs in plain text
-///   such as `Age < 18 or > 65` shall be preserved.
+///   markup tags or comments, with character references decoded once. Decimal and hexadecimal
+///   references shall also match supplementary Unicode characters. Comparison signs in plain
+///   text such as `Age < 18 or > 65` and `Offset <x + 1 and >0` shall be preserved.
 ///   _(why: Wicket takes a `<wicket:label>`'s body as markup, such as
 ///   `Terms &amp; <b>conditions</b>` for "Terms & conditions", while a label from `setLabel`
 ///   is plain text, such as "Age < 18 or > 65")_
 /// - R2.14 — Where `withModelObject` or `inRowOf` is given a primitive type, the locator shall
 ///   use its wrapper type instead, `Integer` for `int`.
 ///   _(why: a model object is never of a primitive type, so `int.class` would match nothing)_
+/// - R2.15 — `byLabel(text)` shall return the same locator as
+///   `locate(FormComponent.class).withLabel(text)`, including its label comparison,
+///   refinements and description.
 ///
 /// ### R3: Refine by position
 /// - R3.1 — Where `inside` is given, the locator shall match only components with an ancestor
@@ -113,9 +118,11 @@
 /// - R4.3 — If any method of a locator is given `null`, other than the model object of
 ///   `withModelObject`, then the locator shall throw a `NullPointerException` that names the
 ///   parameter.
-/// - R4.4 — The locator shall read a component's model object or label, and apply a `matching`
-///   predicate to it, only once the component has met the locator's type and all its other
-///   criteria, whatever order the refinements were given in.
+/// - R4.4 — After checking type, id, visibility, enabled state, ancestors and row equality,
+///   the locator shall check row predicates, labels, model equality, model predicates and
+///   `matching` predicates in that order. Checks of the same kind shall keep their original
+///   order. After a miss, the locator shall skip all later label, model and predicate checks,
+///   including when explaining a failure.
 ///   _(why: models of unrelated components may load data or fail outside their own page, and a
 ///   predicate may only make sense for the components it was written for)_
 /// - R4.5 — If `matching`, `inRowOf` or `withModelObject` is given a blank description, then
@@ -234,7 +241,8 @@
 ///   that has a distinguishing ancestor, in tree order: `.inside(locate(<class name>.class))
 ///   for <path>` if that alone picks the match, or else
 ///   `.inside(locate(<class name>.class).withId("<id>")) for <path>` if that picks it. A hint
-///   picks a match when the locator, refined with it, matches only that match in the root.
+///   picks a match when only that match among the original matches meets the added criterion.
+///   The locator shall reuse the matches without running their predicates again.
 ///   _(why: a hint is code the reader can paste, and scoping by type is how tests usually scope;
 ///   the id is added only when the type alone doesn't pick the match)_
 /// - R7.12 — Where the locator has no `inRowOf`, and every match is in a row of its own and all

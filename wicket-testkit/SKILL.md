@@ -6,20 +6,17 @@ description: Write, fix and refactor tests for Apache Wicket pages, panels and f
 # wicket-testkit
 
 wicket-testkit (`dev.jbaby:wicket-testkit`, test scope, Wicket 11 on Java 21+) wraps the
-`WicketTester` a test already has. A `Locator` describes a component by what it is; every action
-and assertion resolves it against the last rendered page to exactly one component and then calls
-the WicketTester or FormTester method that does the job. Wicket's behaviour stays as it is, and
-the test stops depending on where the component sits in the tree.
+`WicketTester` a test already has. A `Locator` describes a component by what it is. Actions
+and single-component assertions require exactly one match on the last rendered page.
 
 Prefer it over string paths for every new Wicket test. A path like `"form:items:1:name"`
 encodes the whole tree on the way to the component: wrap a container around the list or sort the
 rows, and the test breaks or, worse, checks the wrong row.
 
-This skill describes version **0.3.0**. Check the version in the project's build file first.
-0.2.0 is the version for Wicket 10 and differs: its feedback assertions take no level and it has
-no `assertNoFeedback`, `chooseMultiple` is called `chooseAll`, `select(field, index)` exists, form
-methods take locators only, and `choose` neither takes a predicate nor works on a `RadioGroup`.
-0.1.0 lacks more. [references/api.md](references/api.md#versions) lists what to write instead.
+This skill targets **0.4.0**. Check the project's build file before choosing an API. For
+0.3.0, use explicit panel locators, typed field locators and separate edit and Ajax calls.
+Wicket 10 projects use 0.2.0. See the [version guide](references/api.md#versions) for
+alternatives on each older release.
 
 ## Setup
 
@@ -27,7 +24,7 @@ methods take locators only, and `choose` neither takes a predicate nor works on 
 <dependency>
     <groupId>dev.jbaby</groupId>
     <artifactId>wicket-testkit</artifactId>
-    <version>0.3.0</version>
+    <version>0.4.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -36,6 +33,7 @@ It brings no dependencies of its own and uses the project's `wicket-core` and
 `org.apache.wicket:wicket-tester`, which must be on the test classpath.
 
 ```java
+import static dev.jbaby.wicket.testkit.locator.Locator.byLabel;
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
 
 import dev.jbaby.wicket.testkit.WicketTestkit;
@@ -56,7 +54,8 @@ unique and say what the test means:
 | To find | Write |
 |---|---|
 | a component by `wicket:id` | `locate(Label.class).withId("total")` |
-| a form field by its label | `locate(TextField.class).withLabel("Customer")` |
+| a form field by its label | `byLabel("Customer")` |
+| a field of a specific type | `locate(CheckBox.class).withLabel("Gift wrap")` |
 | the component in a row of a `ListView`/`DataView` | `.withId("status").inRowOf(order)` |
 | a row whose element has no value-based `equals` (entities) | `.inRowOf(Order.class, o -> o.getId() == 42, "has id 42")` |
 | a component inside a panel, dialog or form | `.inside(locate(Panel.class).withId("address"))` |
@@ -69,6 +68,8 @@ unique and say what the test means:
 - **Labels need Wicket to know them.** `withLabel` sees labels set with `setLabel` or a
   `<wicket:label>` in the markup. A plain `<label wicket:for="x">Name</label>` sets none; use
   `withId` there.
+- Use `byLabel` for a unique field label. It returns a `Locator<FormComponent<?>>`.
+  Use `locate(CheckBox.class).withLabel(…)` for `check` and `uncheck`.
 - **Visibility is not filtered** unless you call `visible()`, so the same locator also serves
   `assertInvisible`.
 - **Descriptions are required** for `matching` and the predicate forms. They appear in failure
@@ -86,22 +87,33 @@ unique and say what the test means:
 | `tester.assertLabel("…", "text")` | `kit.assertLabel(labelLocator, "text")` |
 | `assertVisible` / `assertInvisible` / `assertEnabled` / `assertDisabled` | the same names on `kit` |
 | `tester.assertModelValue("…", value)` | `kit.assertModelObject(locator, value)` |
+| checking the only visible feedback panel | `kit.assertInfo("Saved.")` or `kit.assertError("Payment failed.")` |
 | `tester.assertFeedback("panel", "msg")` | `kit.assertFeedback(panelLocator, INFO, "msg")` |
 | feedback messages of one field | `kit.assertFeedbackOn(fieldLocator, ERROR, "'Customer' is required.")` |
 | no feedback, at any level | `kit.assertNoFeedback(panelLocator)`, `kit.assertNoFeedbackOn(fieldLocator)` |
 | `tester.assertComponentOnAjaxResponse("…")` | `kit.assertOnAjaxResponse(locator)` |
+| all matches on the last rendered page | `kit.all(locator)` returns a typed list in tree order |
+| whether anything matches | `kit.exists(locator)` stops at the first match |
 | counting matches, or "none" | `kit.assertCount(locator, n)` |
 | any other `WicketTester` method | `tester.someMethod(kit.pathOf(locator), …)` |
 | your own check on the component | `kit.one(locator)` returns it, typed |
 
-Every one of these needs its locator to match **exactly one** component. To assert that
-something doesn't exist, use `kit.assertCount(locator, 0)`; `assertInvisible` needs the component
-to exist, hidden.
+Use `kit.assertCount(locator, 0)` for absence. `assertInvisible` needs an existing hidden
+component. For a conditional check use `kit.exists(locator.visible())` if only visible
+matches count.
+
+With exactly one visible feedback panel, use `kit.assertFeedback(ERROR, messages)` or the
+level shortcut `assertDebug`, `assertInfo`, `assertSuccess`, `assertWarning`, `assertError`
+or `assertFatal`. Pass the complete set of messages, including duplicates. For an empty
+panel use `kit.assertNoFeedback()`. Specify a panel locator when several are visible.
 
 The feedback level is one of `FeedbackMessage`'s `DEBUG`, `INFO`, `SUCCESS`, `WARNING`, `ERROR`
 and `FATAL` (import them statically), and every message must have exactly that level: a
 validation error is `ERROR`, an `info(…)` from the page is `INFO`. `assertFeedback` without
-messages throws; use `assertNoFeedback`.
+messages throws. Use `assertNoFeedback` for an empty filtered model. Both panel assertions
+include messages beyond `setMaxMessages`. To check the displayed rows on a standard panel,
+use `assertRows` on `locate(ListView.class).withId("messages").inside(panelLocator)`
+with a `message` column.
 
 ## Forms
 
@@ -115,31 +127,32 @@ kit.form("order")
 ```
 
 - Fields and buttons are located **inside that form**, at any depth; no form-relative paths.
-- **Prefer `wicket:id`s inside forms.** `kit.form` and every form helper method take an id: `form`
-  looks for a `Form`, `set`/`choose`/`chooseMultiple` for a `FormComponent`, `check`/`uncheck` for
-  a `CheckBox`, `submit` for a submitting component, `ajax` for any component. Use a locator when
-  the id isn't unique or the label says more: `.set(locate(TextField.class).withLabel("Street"), …)`,
-  `kit.form(locate(Form.class).inside(locate(AddressPanel.class)))`. Outside forms, the kit's
-  methods take locators only.
+- Prefer a `wicket:id` for a unique field or button. Use a locator when an id repeats or
+  a label explains the intent better, as in `kit.form("order").set(byLabel("Street"), "Main St")`.
+  For repeated forms, scope the locator with `inside`.
 - `choose(field, choice)` selects the choice that `equals` the given one, so it survives
   reordered choices. It works on a `DropDownChoice`, a `RadioChoice` and a **`RadioGroup`**
   (choices are its radios' model objects); `chooseMultiple` works on a `ListMultipleChoice`, a
   `CheckBoxMultipleChoice` and a **`CheckGroup`**. Never select by index: `FormTester` counts
   hidden radios and nested groups' radios too. There is no `select`; `formTester().select(…)`
   remains for the rare case.
-- **Entities** loaded by a `LoadableDetachableModel` often equal only themselves. Choose them by
-  a predicate: `.choose("country", Country.class, c -> c.code().equals("DE"), "has code DE")`.
+- **Entities** loaded by a `LoadableDetachableModel` often equal only themselves. Use a predicate
+  such as `.choose("country", Country.class, c -> c.code().equals("DE"), "has code DE")`.
   `choose` needs exactly one accepted choice; `chooseMultiple` takes every accepted one.
 - `submit(button)` goes through Ajax for an `AjaxButton` or `AjaxSubmitLink`; `submit()` submits
-  without a button. `AjaxFallbackButton` extends `Button`, so it submits without Ajax.
-- **For an `AjaxFormComponentUpdatingBehavior`**, set or choose the value and fire the event
-  through the form helper: `kit.form("order").choose("country", "Germany").ajax("country", "change")`.
-  `kit.ajax` sends no form input and would leave the field's model empty.
-- **One helper per request.** Until the tester handles another request, `kit.form(…)` returns the
-  same helper, so page-object methods can fill a form step by step. After a submit or any Ajax
-  event, call `kit.form(…)` again; an old helper fails.
+  a root form without a button. Use a button targeting the nested form for nested submissions.
+  `AjaxFallbackButton` extends `Button`, so it submits without Ajax.
+- **Ajax on a field.** Use `kit.form("order").chooseAndAjax("country", "Germany", "change")`
+  or `kit.form("order").setAndAjax(byLabel("Customer"), "Globex", "blur")`. For entities,
+  append the event to the predicate form of `choose`. These calls return `void`. Use
+  `form.ajax(component, event)` when another component handles the event. The helper
+  requires exactly one matching behavior. A page-level `kit.ajax` uses the current request
+  and can empty an unprepared field.
+- **One helper per form and request.** Page objects wrapping the same tester share pending
+  values. Finish a request before preparing another form with overlapping input names.
+  Use a submitter targeting the helper's form. After any request call `kit.form(…)` again.
 - Disabled or hidden fields, radios and checks fail instead of silently dropping the value.
-  `choose` fails on a field with a `FormComponentUpdatingBehavior`, which FormTester would submit
+  Disabled choices also fail. `choose` fails on a field with a `FormComponentUpdatingBehavior`, which FormTester would submit
   at once; go through `formTester()` if that is really what you want. Files also go through
   `formTester()`.
 
@@ -156,7 +169,8 @@ kit.assertRows(locate(ListView.class).withId("orders"), """
     """);
 ```
 
-Cells hold the component's model object as Wicket renders it but unescaped (`O'Brien & Sons`),
+Write `ListView` rows in item index order, including reused items. Other repeaters follow
+component tree order. Cells hold the component's model object as Wicket renders it but unescaped (`O'Brien & Sons`),
 with whitespace as a browser shows it. Hidden rows are left out and hidden components are empty
 cells. A `|` inside a cell is `\\|` in a Java text block. A `DataTable` can't be compared this
 way: all its cells have the id `cell`. On a mismatch, the IDE shows both tables side by side.
@@ -218,6 +232,7 @@ The messages say what was searched and what was found; read them before changing
 | `(at path): the component is not visible in hierarchy` | It exists but is hidden. Check the page state, or assert it with `assertInvisible`. |
 | `the component is not enabled in hierarchy` | The field or button is disabled at that moment. |
 | `has no Ajax behavior for the event "…"` | Wrong event name, or the component has no such behavior; for an `AjaxLink` use `click`. |
+| `input … is shared` | Use distinct field and submitter names within a form. Submit forms with overlapping names in separate requests. |
 | `the tester has handled a request since this form helper was created` | Call `kit.form(…)` again after a submit or Ajax event. |
 | `has no choice X; its choices are …` | The value isn't among the choices; with `of type Long … of type Integer` the types differ. |
 | `… one of them shows the same but isn't equal, so X may not implement equals` | Choose by a predicate: `choose(field, X.class, x -> …, "…")`. |
@@ -235,8 +250,9 @@ values are kept, so the IDE's diff works.
 
 ## Limits worth knowing
 
-- Locators always search the **last rendered page**. After `startComponentInPage(panel)`,
-  everything inside the panel can be located, but not the panel itself.
+- Locators always search the **last rendered page**. After either `startComponentInPage`
+  overload, `kit.one` can find the panel itself. Pass an instance for path-based assertions
+  on the panel itself. Descendant assertions work with both overloads.
 - **Rows are `ListItem`s**: `ListView`, `PropertyListView`, `PageableListView`, `RefreshingView`,
   `DataView` and `GridView`. Children of a `RepeatingView` and `Loop` items are not rows; use
   `inside`.

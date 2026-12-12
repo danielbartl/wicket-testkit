@@ -9,6 +9,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -36,9 +37,12 @@ class ArchitectureTests {
         .importPackages(BASE);
 
     static final DescribedPredicate<JavaClass> CONTAIN_TESTS = DescribedPredicate.describe("contain tests",
-        javaClass -> javaClass.getMethods().stream().anyMatch(method -> method.isAnnotatedWith(Test.class)
-            || method.isAnnotatedWith(TestFactory.class) || method.isAnnotatedWith(ParameterizedTest.class)
-            || method.isAnnotatedWith(DisplayName.class)));
+        javaClass -> javaClass.getMethods().stream().anyMatch(ArchitectureTests::isTest));
+
+    static boolean isTest(JavaMethod method) {
+        return method.isAnnotatedWith(Test.class) || method.isAnnotatedWith(TestFactory.class)
+            || method.isAnnotatedWith(ParameterizedTest.class);
+    }
 
     /// The rule's violations, one per line, or none.
     static String violations(EvaluationResult result) {
@@ -98,7 +102,7 @@ class ArchitectureTests {
             .should().beAnnotatedWith(Test.class)
             .orShould().beAnnotatedWith(TestFactory.class)
             .orShould().beAnnotatedWith(ParameterizedTest.class)
-            .because("SpecTraceabilityTests counts an id in a display name as proven, run or not");
+            .because("only runnable tests can demonstrate a requirement");
 
         // when
         var result = rule.evaluate(TESTS);

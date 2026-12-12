@@ -21,18 +21,20 @@
 /// - `fill-in-form`: set field values, choose choices, check check boxes, fire Ajax events with
 ///   them and submit a form (`WicketTestkit.form`, `FormHelper.set`, `FormHelper.choose`,
 ///   `FormHelper.chooseMultiple`, `FormHelper.check`, `FormHelper.uncheck`, `FormHelper.ajax`,
-///   `FormHelper.submit`, and `FormHelper.formTester` for anything else),
+///   `FormHelper.setAndAjax`, `FormHelper.chooseAndAjax`, `FormHelper.submit`, and
+///   `FormHelper.formTester` for anything else),
 ///   finding the form and its components by locator or by `wicket:id`
 /// - `assert`: assert about one component (`WicketTestkit.assertLabel`, `assertVisible`,
 ///   `assertInvisible`, `assertEnabled`, `assertDisabled`, `assertModelObject`,
 ///   `assertFeedback`, `assertFeedbackOn`, `assertNoFeedback`, `assertNoFeedbackOn`,
+///   `assertDebug`, `assertInfo`, `assertSuccess`, `assertWarning`, `assertError`, `assertFatal`,
 ///   `assertOnAjaxResponse`)
 /// - `count`: assert how many components match (`WicketTestkit.assertCount`)
 /// - `assert-rows`: compare a repeater's rows with an example table (`WicketTestkit.assertRows`)
 /// - `get-path`: the page-relative path, for any WicketTester method the testkit doesn't wrap
 ///   (`WicketTestkit.pathOf`)
-/// - `get-component`: the located component, for any check the testkit doesn't wrap
-///   (`WicketTestkit.one`)
+/// - `get-component`: one match, all matches or whether any component matches
+///   (`WicketTestkit.one`, `WicketTestkit.all`, `WicketTestkit.exists`)
 ///
 /// ## Terms
 /// - **located component**: the one component that a locator matches in the last rendered
@@ -60,9 +62,9 @@
 /// - **level**: a feedback message's level, one of `FeedbackMessage.DEBUG`, `INFO`, `SUCCESS`,
 ///   `WARNING`, `ERROR` and `FATAL`, compared exactly, as `ExactLevelFeedbackMessageFilter`
 ///   does: `ERROR` doesn't include `FATAL`.
-/// - **shown messages**: the messages in a feedback panel's feedback messages model
-///   (`FeedbackPanel.getFeedbackMessagesModel()`), as `WicketTester.assertFeedback` reads them,
-///   so the fence of a `FencedFeedbackPanel` counts.
+/// - **panel messages**: the filtered messages in `FeedbackPanel.getFeedbackMessagesModel()`,
+///   as `WicketTester.assertFeedback` reads them. A `FencedFeedbackPanel` applies its fence
+///   to this model. The display limit set by `setMaxMessages` applies only to the list view.
 /// - **exact feedback**: every occurrence of each expected message counts, in any order.
 ///   A `ValidationErrorFeedback` counts as its displayed text, as in
 ///   `WicketTester.assertFeedbackMessages`. Other messages keep their own equality.
@@ -76,7 +78,8 @@
 ///   last at the time of the call.
 ///   _(why: a click or a submit can render another page)_
 /// - R1.2 — While the tester renders a single component (`startComponentInPage`), the testkit
-///   shall locate and act on that component's descendants as on those of any page.
+///   shall locate and act on that component's descendants as on those of any page. The
+///   testkit shall also return the started component itself from `one` when it matches uniquely.
 /// - R1.3 — If no page has been rendered yet, then the testkit shall throw an `AssertionError`
 ///   that says so.
 /// - R1.4 — If any method of the testkit or of the form helper is given `null`, other than the
@@ -100,18 +103,43 @@
 ///   followed by
 ///   `the component has no Ajax behavior for the event "<event>"`.
 ///   _(why: `WicketTester.executeAjaxEvent` silently does nothing then)_
+/// - R3.5 — If a page-level `click` or `ajax` would submit a form or update a field using
+///   an input name reserved by another component, the testkit shall throw an `AssertionError`
+///   naming both paths before changing the request. The same field may use its pending input.
+///   _(why: WicketTester uses the current request even without a helper for the target form)_
+/// - R3.6 — An Ajax field update shall check pending input for the field and the inner
+///   components visited by its behavior. A combined edit shall include the proposed
+///   input in this check before writing it. A behavior that updates only the field shall
+///   check only that field. The testkit shall consult the protected inner-update hook
+///   only when a descendant has a conflicting input name.
+/// - R3.7 — Before submitting, the testkit shall check the receiving root form's current
+///   inputs, even for a nested form or one with an open helper. An Ajax submit link click
+///   shall use the target of its first click behavior.
+///   _(why: the root reads input even for fields outside the submitted nested form)_
+/// - R3.8 — For several Ajax behaviors, the testkit shall check pending input only for the
+///   first behavior and check all receiving forms for input name collisions before sending
+///   any request. For each later submission it shall recheck the names and evaluate the
+///   field values just before dispatch, after the preceding behaviors have run.
+///   _(why: WicketTester sends a separate request per behavior)_
+/// - R3.9 — An Ajax submission shall check the marker named by
+///   `Form.getRootFormRelativeId` of the action against the receiving inputs and applicable
+///   pending input before dispatch, even if the action is not a submitting component.
+///   A field triggering its own submission shall fail if WicketTester would supply the
+///   marker in place of its missing value.
 ///
 /// ### R4: Fill in a form
 /// - R4.1 — When `form` is called, the testkit shall return a form helper for the located form
 ///   that starts from the form's current values, as `WicketTester.newFormTester` does.
 /// - R4.2 — The form helper shall locate fields, buttons and other components among the form's
 ///   descendants only, at any depth.
-/// - R4.3 — When `set` is called, the form helper shall set the located field's input as
-///   `FormTester.setValue` does.
-/// - R4.5 — When `submit` is called without a button, the form helper shall submit the form
-///   with the values set so far as `FormTester.submit` does.
-/// - R4.6 — When `submit` is called with a button, the form helper shall submit the form through
-///   the located button as `FormTester.submit` does.
+/// - R4.3 — When `set` is called on a field that does not submit a form, the form helper
+///   shall set the field's input as `FormTester.setValue` does.
+/// - R4.5 — When `submit` is called without a button on a root form, the helper shall submit
+///   it with the values set so far as `FormTester.submit` does. For a nested form the helper
+///   shall throw an `AssertionError` naming the root form before sending a request.
+///   _(why: without a button Wicket processes the root form with missing parent input)_
+/// - R4.6 — When `submit` is called with a button targeting this form, the form helper shall
+///   submit the form through the located button as `FormTester.submit` does.
 /// - R4.7 — Where the located button is an `AjaxButton` or an `AjaxSubmitLink`, the form helper
 ///   shall submit the form through Ajax with the values set so far.
 /// - R4.8 — If the located field or button is not enabled in hierarchy, then `set`,
@@ -154,7 +182,7 @@
 ///   located field's selection with exactly those choices, as `FormTester.selectMultiple` does
 ///   with their indexes and `replace` set.
 /// - R4.17 — When `chooseMultiple` is called without choices, the form helper shall clear the
-///   located field's selection.
+///   located field's selection without computing the previous selection's option ids.
 /// - R4.18 — When `check` is called, the form helper shall check the located check box, as
 ///   `FormTester.setValue` does with `true`.
 /// - R4.19 — When `uncheck` is called, the form helper shall uncheck the located check box, as
@@ -174,7 +202,7 @@
 /// | Method | Locator for the `wicket:id` |
 /// |---|---|
 /// | `form` | `locate(Form.class).withId(id)` |
-/// | `set`, `choose`, `chooseMultiple` | `locate(FormComponent.class).withId(id)` |
+/// | `set`, `choose`, `chooseMultiple`, `setAndAjax`, `chooseAndAjax` | `locate(FormComponent.class).withId(id)` |
 /// | `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
 /// | `submit` | `locate(Component.class).withId(id).matching(c -> c instanceof IFormSubmittingComponent, "submits a form")` |
 /// | the form helper's `ajax` | `locate(Component.class).withId(id)` |
@@ -278,7 +306,8 @@
 ///   a `FormComponent` for `choose`; the class that was found says which component it is)_
 /// - R4.34 — If two forms share an input name in the same request, `form` shall reject the
 ///   second helper with an `AssertionError` naming both forms and the input, before changing
-///   the pending values.
+///   the pending values. Input names include both submit markers (`name` and `name.x`) for
+///   each submitter targeting the root form or a nested form, even from outside the form.
 ///   _(why: even creating a `FormTester` writes to the shared request)_
 /// - R4.35 — If the component located by `submit` does not implement `IFormSubmittingComponent`,
 ///   the form helper shall throw an `AssertionError` before setting any submit marker.
@@ -287,8 +316,28 @@
 ///   _(why: WicketTester sends a request per behavior, and only the first receives the input)_
 /// - R4.37 — If `AbstractChoice.isDisabled` disables a requested choice, then `choose` and
 ///   `chooseMultiple` shall throw an `AssertionError` naming the choice before changing the input.
+///   Each call shall read the current selection at most once for these checks.
 /// - R4.38 — Where `choose` or `chooseMultiple` is given a primitive type for a predicate, the
 ///   form helper shall use its wrapper type.
+/// - R4.39 — If the field located by `set` implements `IFormSubmittingComponent`, the helper
+///   shall throw an `AssertionError` before changing the input.
+///   _(why: setting a button marks it as the submitter even if the test later presses another)_
+/// - R4.40 — If a button passed to `submit` or an Ajax form submission triggered by the helper
+///   targets a different form, the helper shall throw an `AssertionError` naming the target
+///   before changing the input or sending a request.
+///   _(why: a submit link inside one form can submit another form with the first form's input)_
+/// - R4.41 — If two distinct components of one form share an input name or submit marker
+///   as defined in R4.34, opening a helper or submitting the form through a page action shall
+///   fail with an `AssertionError` naming the input and both paths before writing any input.
+///   _(why: the presence of a field value can count as a click on a submit link)_
+/// - R4.42 — When `setAndAjax` or `chooseAndAjax` is called, the helper shall apply the rules
+///   of `set` or `choose` respectively, then fire the event once on that same field as in R4.12.
+///   It shall resolve the field locator once. The request ends the helper's lifetime (R4.10).
+/// - R4.43 — If the event matches no behavior, matches several or submits another form,
+///   `setAndAjax` and `chooseAndAjax` shall fail before changing input or sending a request.
+/// - R4.44 — Before each edit the helper shall reserve the field's current input name.
+///   If another component owns the name, the edit shall fail with an `AssertionError`
+///   naming both paths and leave the pending input unchanged.
 ///
 /// Choosing from a radio group whose radios a `ListView` renders, one per shipping speed:
 ///
@@ -310,7 +359,7 @@
 /// - R5.6 — When `assertModelObject` is called, the testkit shall check the located component's
 ///   model object as `WicketTester.assertModelValue` does.
 /// - R5.7 — When `assertFeedback` is called with a level and messages, the testkit shall check
-///   the located feedback panel's shown messages with `WicketTester.assertFeedback`, require
+///   the located panel's messages with `WicketTester.assertFeedback`, require
 ///   exact feedback and check that each message has the given level.
 ///   _(why: a message at the wrong level is a different message to the user; "Order saved."
 ///   shown as an error must fail)_
@@ -327,13 +376,19 @@
 /// - R5.11 — When `assertNoFeedbackOn` is called, the testkit shall check that the located
 ///   component has no feedback messages, at any level.
 /// - R5.12 — When `assertNoFeedback` is called, the testkit shall check that the located
-///   feedback panel has no shown messages, at any level.
+///   panel's filtered model has no messages at any level.
 /// - R5.13 — If `assertFeedback` or `assertFeedbackOn` is given a level that is not one of the
 ///   levels, then it shall throw an `IllegalArgumentException` that names the levels.
 /// - R5.14 — If `assertFeedback` or `assertFeedbackOn` is given no messages, then it shall throw
 ///   an `IllegalArgumentException` that names `assertNoFeedback` or `assertNoFeedbackOn`.
 ///   _(why: no messages are the same at every level, so asking for none at one level would
 ///   mislead)_
+/// - R5.15 — Without a panel locator, `assertFeedback` and `assertNoFeedback` shall use
+///   `locate(FeedbackPanel.class).visible()`, requiring exactly one visible panel even
+///   when expecting no messages. The same rules for its filtered model apply.
+/// - R5.16 — `assertDebug`, `assertInfo`, `assertSuccess`, `assertWarning`, `assertError` and
+///   `assertFatal` shall call the panel-free overload of `assertFeedback` with the corresponding
+///   level and all the expected messages.
 ///
 /// ### R6: Count
 /// - R6.1 — When `assertCount` is called and exactly the given number of components match, the
@@ -376,6 +431,10 @@
 ///   page-relative path, which the tester's own methods accept.
 /// - R8.2 — When `one` is called, the testkit shall return the located component, typed as the
 ///   locator's type.
+/// - R8.3 — When `all` is called, the testkit shall return every match in tree order as
+///   `Locator.all` does, including an empty list for no matches.
+/// - R8.4 — When `exists` is called, the testkit shall return whether anything matches,
+///   stopping at the first match as `Locator.existsIn` does.
 ///
 /// A complete message, for a label whose text differs:
 ///
@@ -385,8 +444,9 @@
 ///
 /// ### R9: Compare rows with a table
 /// - R9.1 — When `assertRows` is called with a table, the testkit shall pass if the located
-///   repeater's rows, in tree order, have exactly the table's rows of cell texts in the columns
-///   of the header's ids.
+///   repeater's rows have exactly the table's rows of cell texts in the columns of the
+///   header's ids. A `ListView` shall use item index order. Other repeaters use tree order.
+///   _(why: a `ListView` renders by index, and reused items can precede earlier rows in the tree)_
 /// - R9.2 — If the rows differ from the table, then `assertRows` shall throw an opentest4j
 ///   `AssertionFailedError` whose message is the prefix followed by `the rows differ`, then the
 ///   line `expected:` and the expected table, then the line `but was:` and the rows as a table,
@@ -442,8 +502,8 @@
 ///
 /// ## Out of scope
 /// - a root other than the last rendered page: narrow a locator with `inside` instead
-/// - the component started with `startComponentInPage` itself as the located component:
-///   WicketTester's paths can't address it, only its descendants
+/// - path-based assertions on the started component itself after `startComponentInPage(Class)`
+///   because WicketTester prefixes its id. Pass an instance or use `one` to inspect it directly.
 /// - a method for every WicketTester method: pass `pathOf` to the tester instead
 /// - a `wicket:id` instead of a locator for the testkit's own actions and assertions, such as
 ///   `click` or `assertLabel`: on a whole page ids repeat, in rows, panels and dialogs, and these

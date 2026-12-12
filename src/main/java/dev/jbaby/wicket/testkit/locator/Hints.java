@@ -27,7 +27,7 @@ final class Hints {
         visible(root, matches).ifPresent(hints::add);
         if (matches.size() <= MAX_MATCHES_FOR_INSIDE) {
             for (var match : matches) {
-                inside(locator, root, matches, match).ifPresent(hints::add);
+                inside(root, matches, match).ifPresent(hints::add);
             }
         }
         inRowOf(locator, root, matches).ifPresent(hints::add);
@@ -48,7 +48,7 @@ final class Hints {
 
     /// `.inside(...)` with the match's distinguishing ancestor, by its type alone if that picks the
     /// match, else by its type and id if that does.
-    private static Optional<String> inside(Locator<?> locator, MarkupContainer root,
+    private static Optional<String> inside(MarkupContainer root,
             List<? extends Component> matches, Component match) {
         var ancestor = distinguishingAncestor(root, matches, match);
         if (ancestor.isEmpty()) {
@@ -61,8 +61,8 @@ final class Hints {
         var code = "locate(" + Words.className(type) + ".class)";
         var codeWithId = code + ".withId(" + Words.value(ancestor.get().getId()) + ")";
         try {
-            String picked = picks(locator.inside(byType), root, match) ? code
-                : picks(locator.inside(byTypeAndId), root, match) ? codeWithId
+            String picked = picks(byType, matches, match) ? code
+                : picks(byTypeAndId, matches, match) ? codeWithId
                 : null;
             return Optional.ofNullable(picked)
                 .map(ancestorCode -> ".inside(" + ancestorCode + ") for " + FailureMessage.path(match, root));
@@ -71,10 +71,11 @@ final class Hints {
         }
     }
 
-    /// Whether the refined locator matches only that match in the root.
-    private static boolean picks(Locator<?> refined, MarkupContainer root, Component match) {
-        var matches = refined.all(root);
-        return matches.size() == 1 && matches.get(0) == match;
+    /// An inside refinement can only narrow the original matches. Test just the ancestor
+    /// condition so that computing hints never runs the caller's predicate again.
+    private static boolean picks(Locator<?> ancestor, List<? extends Component> matches, Component match) {
+        var inside = new Criterion.Inside(ancestor);
+        return inside.test(match) && matches.stream().noneMatch(other -> other != match && inside.test(other));
     }
 
     /// The match's highest ancestor below the root that holds no other match; if that one's id is

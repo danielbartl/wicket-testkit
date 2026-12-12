@@ -207,7 +207,7 @@ section { padding-block: clamp(3rem, 7vw, 5.5rem); border-top: 1px solid var(--r
       <a class="sec" href="#install">Install</a>
       <a href="guide.html">Guide</a>
       <a class="gh" href="https://github.com/danielbartl/wicket-testkit"><svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg><span class="t">GitHub</span></a>
-      <button class="theme-btn" type="button"><span class="lbl">Theme: </span>auto</button>
+      <button class="theme-btn" type="button"><span class="lbl">Theme: </span><span class="mode">auto</span></button>
     </nav>
   </div>
 </header>
@@ -312,7 +312,8 @@ kit.click(locate(AjaxLink.class).withId("ship").inRowOf(globex));</code></pre>
           <p>Actions and most assertions look for one match on the last rendered page. Use <code>one</code>
             to get that component yourself or <code>all</code> to get every match.</p>
           <div class="code"><pre><code data-lang="java">Label label = kit.one(customer);
-List&lt;Label&gt; all = customer.all(page);</code></pre></div>
+List&lt;Label&gt; all = kit.all(locate(Label.class).withId("customer"));
+boolean found = kit.exists(customer);</code></pre></div>
         </li>
         <li>
           <h3>Act through WicketTester</h3>
@@ -379,29 +380,27 @@ To pick one, add:
         <p><code>kit.form(…)</code> wraps a <code>FormTester</code> and finds fields and buttons inside that form,
           however deep they are nested.</p>
         <ul class="points">
-          <li><strong>By id or label.</strong> Pass a <code>wicket:id</code> or a locator. Trying to fill a hidden
-            or disabled field fails immediately.</li>
+          <li><strong>By id or label.</strong> Use the field&#8217;s <code>wicket:id</code> or
+            <a href="guide.html#labels"><code>byLabel</code></a>. Hidden or disabled fields fail immediately.</li>
           <li><strong>By value.</strong> Select an option by equality or a predicate, so reordering the choices
             keeps the test working.</li>
-          <li><strong>Ajax included.</strong> Submit through an <code>AjaxButton</code> or fire a field&#8217;s
-            <code>change</code> event with the values entered so far.</li>
-          <li><strong>Step by step.</strong> Repeated calls to <code>kit.form("order")</code> on the same kit
-            keep your input until the next request.</li>
-          <li><strong>0.3.1 (unreleased).</strong> Page objects wrapping the same tester
-            <a href="guide.html#forms-requests">share one helper per form and request</a>. If two forms share an
-            input name, opening the second helper fails before it can overwrite the first form&#8217;s input.</li>
+          <li><strong>Ajax on fields.</strong> <a href="guide.html#forms-ajax">Edit a field and fire its event</a>
+            with <code>setAndAjax</code> or <code>chooseAndAjax</code>.</li>
+          <li><strong>Across page objects.</strong> Wrappers of the same tester
+            <a href="guide.html#forms-requests">share one helper per form and request</a>.
+            Conflicting input names fail before one form can overwrite another&#8217;s values.</li>
         </ul>
       </div>
       <div class="code">
         <div class="bar"><span class="name">CheckoutTest.java</span><button class="copy" type="button">Copy</button></div>
         <pre><code data-lang="java">kit.form("order")
-    .set(locate(TextField.class).withLabel("Customer"), "Globex")
+    .set(byLabel("Customer"), "Globex")
     .choose("country", "Germany")
     .choose("speed", "express")          // a RadioGroup
     .check("giftWrap")
     .submit("save");
 
-kit.assertFeedback(locate(FeedbackPanel.class).visible(), INFO, "Order saved.");
+kit.assertInfo("Order saved.");  // one visible feedback panel
 
 // entities that equal only themselves
 kit.form("member")
@@ -409,7 +408,7 @@ kit.form("member")
     .submit();
 
 // an AjaxFormComponentUpdatingBehavior, with the new value
-kit.form("order").choose("country", "Switzerland").ajax("country", "change");</code></pre>
+kit.form("order").chooseAndAjax("country", "Switzerland", "change");</code></pre>
       </div>
     </div>
   </section>
@@ -509,8 +508,10 @@ but was:
         <h2 id="install-title">One test dependency.</h2>
         <p>wicket-testkit uses the <code>wicket-core</code> and <code>wicket-tester</code> your project already has,
           so your Wicket version wins. Wicket 11 on Java 21 or newer; for Wicket 10, use 0.2.0.</p>
-        <p class="status-note">The latest release is 0.3.0 on
-          <a href="https://central.sonatype.com/artifact/dev.jbaby/wicket-testkit">Maven Central</a>.</p>
+        <p class="status-note">Find version 0.4.0 on
+          <a href="https://central.sonatype.com/artifact/dev.jbaby/wicket-testkit">Maven Central</a>.
+          Explore <a href="guide.html#resolving"><code>kit.all</code> and <code>kit.exists</code></a>
+          and <a href="guide.html#feedback">feedback shortcuts</a>.</p>
         <p>The first test assumes your <code>OrdersPage</code> has a label with the id <code>title</code>.
           The <a href="guide.html#start">getting started example</a> takes the next step and checks an Ajax update
           in a specific row.</p>
@@ -527,7 +528,7 @@ but was:
               <pre><code data-lang="xml">&lt;dependency&gt;
     &lt;groupId&gt;dev.jbaby&lt;/groupId&gt;
     &lt;artifactId&gt;wicket-testkit&lt;/artifactId&gt;
-    &lt;version&gt;0.3.0&lt;/version&gt;
+    &lt;version&gt;0.4.0&lt;/version&gt;
     &lt;scope&gt;test&lt;/scope&gt;
 &lt;/dependency&gt;</code></pre>
             </div>
@@ -535,7 +536,7 @@ but was:
           <div id="panel-gradle" role="tabpanel" aria-labelledby="tab-gradle" hidden>
             <div class="code">
               <div class="bar"><span class="name">build.gradle.kts</span><button class="copy" type="button">Copy</button></div>
-              <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.3.0")</code></pre>
+              <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.4.0")</code></pre>
             </div>
           </div>
         </div>
@@ -592,8 +593,8 @@ class OrdersPageTest {
           row with a predicate.</li>
         <li><strong>Test scope only.</strong> Production code that walks the component tree should use Wicket&#8217;s
           own <code>visitChildren</code>.</li>
-        <li><strong>A component under test.</strong> After <code>startComponentInPage</code>, everything inside the
-          component can be located, but not the component itself.</li>
+        <li><strong>A component under test.</strong> After <code>startComponentInPage</code>, use
+          <code>kit.one</code> to inspect <a href="guide.html#panels">the started component itself</a>.</li>
         <li><strong>Wicket 11.</strong> For Wicket 10, use 0.2.0. Wicket 9 and older are not supported.</li>
       </ul>
       <p class="demo-note">All the details, and the reasons, are in the <a href="guide.html#limits">user guide</a>.</p>

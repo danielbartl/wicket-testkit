@@ -1,11 +1,13 @@
 package dev.jbaby.wicket.testkit;
 
+import static dev.jbaby.wicket.testkit.locator.Locator.byLabel;
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowable;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import dev.jbaby.wicket.testkit.fixtures.FormActionsPage;
 import dev.jbaby.wicket.testkit.fixtures.MembershipPage;
 import dev.jbaby.wicket.testkit.fixtures.MembershipPage.Country;
 import dev.jbaby.wicket.testkit.fixtures.MembershipPage.Role;
@@ -18,18 +20,24 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.apache.wicket.ajax.AjaxEventBehavior;
 import org.apache.wicket.ajax.form.AjaxFormComponentUpdatingBehavior;
+import org.apache.wicket.ajax.form.AjaxFormSubmitBehavior;
+import org.apache.wicket.ajax.markup.html.AjaxLink;
 import org.apache.wicket.ajax.markup.html.form.AjaxButton;
 import org.apache.wicket.ajax.markup.html.form.AjaxSubmitLink;
+import org.apache.wicket.markup.Markup;
 import org.apache.wicket.markup.html.form.Button;
 import org.apache.wicket.markup.html.form.CheckBox;
 import org.apache.wicket.markup.html.form.CheckBoxMultipleChoice;
+import org.apache.wicket.markup.html.form.ChoiceRenderer;
 import org.apache.wicket.markup.html.form.DropDownChoice;
 import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.form.ListMultipleChoice;
 import org.apache.wicket.markup.html.form.RadioGroup;
+import org.apache.wicket.markup.html.form.SubmitLink;
 import org.apache.wicket.markup.html.form.TextField;
 import org.apache.wicket.model.Model;
 import org.apache.wicket.model.util.ListModel;
@@ -38,9 +46,11 @@ import org.apache.wicket.util.tester.WicketTester;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -147,6 +157,64 @@ class FormHelperTests {
         assertThat(pendingInputs()).isEqualTo(previous);
     }
 
+    static class CountingRenderer extends ChoiceRenderer<Integer> {
+        int calls;
+
+        @Override
+        public String getIdValue(Integer object, int index) {
+            calls++;
+            return super.getIdValue(object, index);
+        }
+    }
+
+    CountingRenderer renderPreselectedExtras(List<Integer> choices) {
+        var page = new OrderFormPage();
+        var renderer = new CountingRenderer();
+        page.get("order:extras").replaceWith(new CheckBoxMultipleChoice<Integer>("extras",
+            new ListModel<>(new ArrayList<>(choices)), choices, renderer));
+        tester.startPage(page);
+        kit.form(order);
+        renderer.calls = 0;
+        return renderer;
+    }
+
+    @Test
+    @DisplayName("R4.17 clearing a multiple choice field skips reading the old selection")
+    void givenOneHundredSelectedChoices_whenClearing_thenNoChoiceIdsAreRendered() {
+        // given
+        var choices = IntStream.rangeClosed(1, 100).boxed().toList();
+        var renderer = renderPreselectedExtras(choices);
+
+        // when
+        var form = kit.form(order).chooseMultiple("extras");
+
+        // then
+        assertThat(renderer.calls).isZero();
+        form.submit();
+        assertThat(selected(extras)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("R4.37 checking disabled choices reads the current selection at most once")
+    void givenAPreselectedList_whenChoosingAll_thenTheRendererRunsAtMostTwicePerChoice(boolean byPredicate) {
+        // given
+        var choices = IntStream.rangeClosed(1, 100).boxed().toList();
+        var renderer = renderPreselectedExtras(choices);
+        var form = kit.form(order);
+
+        // when
+        if (byPredicate) {
+            form.chooseMultiple(extras, Integer.class, number -> true, "any number");
+        } else {
+            form.chooseMultiple(extras, choices.toArray());
+        }
+
+        // then
+        // One pass over the existing selection, one for FormTester to set the new input.
+        assertThat(renderer.calls).isLessThanOrEqualTo(2 * choices.size());
+    }
+
     @Test
     @DisplayName("R4.38 choose accepts a primitive type for a predicate on its wrapper type")
     void givenIntegerChoices_whenChoosingWithAnIntPredicate_thenTheMatchingIntegerIsSubmitted() {
@@ -231,6 +299,35 @@ class FormHelperTests {
         tester.assertModelValue("order:customer", "Globex");
     }
 
+    static Stream<Arguments> settingButtons() {
+        return Stream.of(
+            call("by id", form -> form.set("save", "placeholder")),
+            call("by locator", form -> form.set(locate(Button.class).withId("save"), "placeholder")),
+            call("Ajax button", form -> form.set("saveAjax", "placeholder")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("settingButtons")
+    @DisplayName("R4.39 set cannot mark a button as the submitter")
+    void givenAButton_whenSettingItAsAField_thenTheIntendedSubmitterStillWorks(Consumer<FormHelper> set) {
+        // given
+        var page = new OrderFormPage();
+        page.get("order:send").replaceWith(new SubmitLink("send"));
+        tester.startPage(page);
+        var form = kit.form(order).set("customer", "Alice");
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> set.accept(form));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("order:save").hasMessageContaining("submit");
+        assertThat(pendingInputs()).isEqualTo(previous);
+        form.submit("send");
+        tester.assertLabel("result", "Alice from Austria via send");
+    }
+
     @Test
     @DisplayName("R4.5 submit without a button submits the form with the values set so far")
     void givenACustomerAndACountrySet_whenSubmitting_thenBothAreSubmitted() {
@@ -272,6 +369,44 @@ class FormHelperTests {
             .hasMessage("a TextField with id \"customer\" (at order:customer): the component does not submit a form");
         tester.assertLabel("result", "not submitted");
         assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    static Stream<Arguments> submittingAnotherForm() {
+        return Stream.of(
+            call("submit link by id", form -> form.submit("send"), false),
+            call("Ajax submit link by locator", form -> form.submit(locate(AjaxSubmitLink.class).withId("send")), true),
+            call("Ajax button by id", form -> form.submit("saveAjax"), false),
+            call("Ajax click", form -> form.ajax("saveAjax", "click"), false));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("submittingAnotherForm")
+    @DisplayName("R4.40 a submitter targeting another form fails before either form changes")
+    void givenAButtonBoundToSearch_whenSubmittingOrder_thenNeitherFormChanges(Consumer<FormHelper> submit,
+            boolean ajaxLink) {
+        // given
+        var page = pageWithSearchInput("customer");
+        var search = (Form<?>) page.get("search");
+        page.get("order:send").replaceWith(ajaxLink
+            ? new AjaxSubmitLink("send", search) {} : new SubmitLink("send", search));
+        page.get("order:saveAjax").replaceWith(new AjaxButton("saveAjax", search) {});
+        tester.startPage(page);
+        var form = kit.form(order).set("customer", "Alice");
+        var request = tester.getRequest();
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> submit.accept(form));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("order:").hasMessageContaining("search");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+        tester.assertLabel("result", "not submitted");
+        tester.assertModelValue("search:query", "Bob");
+        form.submit("save");
+        tester.assertLabel("result", "Alice from Austria via save");
     }
 
     @Test
@@ -325,6 +460,8 @@ class FormHelperTests {
         var insured = locate(CheckBox.class).withId("insured");
         return Stream.of(
             call("set", form -> form.set(locate(TextField.class).withId("note"), "fragile")),
+            call("setAndAjax", form -> form.setAndAjax("note", "fragile", "blur")),
+            call("chooseAndAjax", form -> form.chooseAndAjax(region, "Germany", "change")),
             call("choose", form -> form.choose(region, "Germany")),
             call("choose by predicate", form -> form.choose(region, String.class, "Germany"::equals, "is Germany")),
             call("chooseMultiple",
@@ -337,7 +474,7 @@ class FormHelperTests {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("callsOnDisabledFields")
-    @DisplayName("R4.8 set, choose, chooseMultiple, check and uncheck fail on a field that is not enabled in hierarchy")
+    @DisplayName("R4.8 input methods fail on a field that is not enabled in hierarchy")
     void givenAFieldInADisabledContainer_whenFillingItIn_thenTheFailureSaysItIsNotEnabled(Consumer<FormHelper> call) {
         // given
         var form = kit.form(order);
@@ -392,8 +529,8 @@ class FormHelperTests {
         tester.assertLabel("result", "Globex from Austria via form");
     }
 
-    /// The search field shares its input name with a field or submit link in the order form.
-    void renderFormsSharingInput(String inputName) {
+    /// The search field can share an input name with a field or submitter of the order form.
+    OrderFormPage pageWithSearchInput(String inputName) {
         var page = new OrderFormPage();
         page.get("search:query").replaceWith(new TextField<>("query", Model.of("Bob")) {
             @Override
@@ -401,15 +538,262 @@ class FormHelperTests {
                 return inputName;
             }
         });
-        tester.startPage(page);
+        return page;
+    }
+
+    static Stream<Arguments> lateEdits() {
+        return Stream.of(
+            call("set", helper -> helper.set("customer", "Alice"), "customer"),
+            call("choose", helper -> helper.choose("quantity", 2), "quantity"),
+            call("choose by predicate", helper ->
+                helper.choose("quantity", Integer.class, i -> i == 2, "two"), "quantity"),
+            call("check", helper -> helper.check("giftWrap"), "giftWrap"),
+            call("uncheck", helper -> helper.uncheck("giftWrap"), "giftWrap"),
+            call("choose multiple", helper -> helper.chooseMultiple("extras", "insurance"), "extras"));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"customer", "send"})
+    @MethodSource("lateEdits")
+    @DisplayName("R4.44 an edit checks the current input name before overwriting another form's value")
+    void givenAFieldHiddenAtOpen_whenEditingItAfterAnotherForm_thenTheOtherFormKeepsItsValue(
+            Consumer<FormHelper> edit, String name) {
+        // given
+        var page = tester.startPage(pageWithSearchInput(name));
+        var field = page.get("order:" + name);
+        field.setVisible(false);
+        var helper = kit.form("order");
+        var search = kit.form("search").set("query", "SearchText");
+        field.setVisible(true);
+        var before = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> edit.accept(helper));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("order:" + name).hasMessageContaining("search:query");
+        assertThat(pendingInputs()).isEqualTo(before);
+        search.submit();
+        tester.assertModelValue("search:query", "SearchText");
+    }
+
+    @Test
+    @DisplayName("R4.44 an edit reserves a newly enabled field for the rest of the request")
+    void givenAFieldDisabledAtOpen_whenEditedBeforeAnotherHelperOpens_thenItsInputIsReserved() {
+        // given
+        var page = tester.startPage(FormActionsPage.class);
+        var field = page.get("order:customer");
+        field.setEnabled(false);
+        var helper = kit.form("order");
+        field.setEnabled(true);
+        helper.set("customer", "Alice");
+        var before = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> kit.form("search"));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("order:customer").hasMessageContaining("search:customer");
+        assertThat(pendingInputs()).isEqualTo(before);
+        helper.submit();
+        tester.assertModelValue("order:customer", "Alice");
+    }
+
+    static Stream<Named<Consumer<WicketTestkit>>> searchActions() {
+        var find = locate(AjaxSubmitLink.class).withId("find");
+        var searchCustomer = customer.inside(locate(Form.class).withId("search"));
+        return Stream.of(
+            named("submit link", kit -> kit.click(locate(SubmitLink.class))),
+            named("Ajax submit link", kit -> kit.click(find)),
+            named("Ajax click behavior", kit -> kit.click(locate(AjaxLink.class))),
+            named("Ajax submit", kit -> kit.ajax(find, "click")),
+            named("field update", kit -> kit.ajax(searchCustomer, "change")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("searchActions")
+    @DisplayName("R3.5 page actions cannot send one form's input to another form")
+    void givenTwoCustomerFields_whenActingOnSearch_thenThePendingOrderIsUntouched(Consumer<WicketTestkit> action) {
+        // given
+        tester.startPage(FormActionsPage.class);
+        var form = kit.form("order").set("customer", "Alice");
+        var previous = pendingInputs();
+        var request = tester.getRequest();
+        var other = WicketTestkit.of(tester);
+
+        // when
+        var failure = catchThrowable(() -> action.accept(other));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("order:customer").hasMessageContaining("search:customer");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+        tester.assertModelValue("search:customer", "Bob");
+        form.submit();
+        tester.assertModelValue("order:customer", "Alice");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("R3.5 page actions on the prepared form still receive its input")
+    void givenPendingSearchInput_whenActingOnSearch_thenTheSearchModelChanges(boolean ajax) {
+        // given
+        tester.startPage(FormActionsPage.class);
+        kit.form("search").set("customer", "Carol");
+
+        // when
+        if (ajax) {
+            kit.ajax(locate(AjaxSubmitLink.class), "click");
+        } else {
+            kit.click(locate(SubmitLink.class));
+        }
+
+        // then
+        tester.assertModelValue("search:customer", "Carol");
+        tester.assertModelValue("order:customer", "ACME");
+    }
+
+    @Test
+    @DisplayName("R3.5 a page event on a prepared field sends the field's pending input")
+    void givenAPendingCountry_whenFiringPageAjax_thenTheCountryChanges() {
+        // given
+        kit.form(order).choose(country, "Germany");
+
+        // when
+        kit.ajax(country, "change");
+
+        // then
+        tester.assertModelValue("order:details:country", "Germany");
+    }
+
+    @Test
+    @DisplayName("R3.5 an external submit link can submit a disjoint form")
+    void givenPendingOrderInput_whenClickingADisjointSearchLink_thenTheSearchKeepsItsOwnInput() {
+        // given
+        var page = pageWithSearchInput("query");
+        page.get("shipping").replaceWith(new SubmitLink("shipping", (Form<?>) page.get("search")));
+        tester.startPage(page);
+        kit.form(order).set(customer, "Alice");
+
+        // when
+        kit.click(locate(SubmitLink.class).withId("shipping"));
+
+        // then
+        tester.assertModelValue("search:query", "Bob");
+        tester.assertModelValue("order:customer", "ACME");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"shipping, false", "shipping.x, false", "shipping, true", "shipping.x, true"})
+    @DisplayName("R4.41 an external link and a field cannot share a submit marker in one form")
+    void givenAFieldNamedLikeALinkMarker_whenOpeningOrSubmittingItsForm_thenNeitherWritesInput(
+            String name, boolean click) {
+        // given
+        var page = pageWithSearchInput(name);
+        page.get("shipping").replaceWith(new SubmitLink("shipping", (Form<?>) page.get("search")));
+        tester.startPage(page);
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> {
+            if (click) {
+                kit.click(locate(SubmitLink.class).withId("shipping"));
+            } else {
+                kit.form("search");
+            }
+        });
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining(name).hasMessageContaining("search:query").hasMessageContaining("shipping");
+        assertThat(pendingInputs()).isEqualTo(previous);
+        kit.form("order").submit();
+        tester.assertLabel("result", "ACME from Austria via form");
+    }
+
+    @Test
+    @DisplayName("R4.41 two fields of a form cannot share an input name")
+    void givenTwoFieldsWithOneInputName_whenOpeningTheirForm_thenNeitherWritesInput() {
+        // given
+        tester.startPage(pageWithSearchInput("terms"));
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> kit.form("search"));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("search:query").hasMessageContaining("search:terms");
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("R4.41 a submitter's name cannot be another submitter's image coordinate")
+    void givenOverlappingSubmitters_whenOpeningTheForm_thenNeitherWritesInput() {
+        // given
+        var page = new OrderFormPage();
+        page.get("order:send").replaceWith(new SubmitLink("send") {
+            @Override
+            public String getInputName() {
+                return "save.x";
+            }
+        });
+        tester.startPage(page);
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> kit.form(order));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("save.x").hasMessageContaining("order:save").hasMessageContaining("order:send");
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("R4.5 submitting a nested form without a button fails before processing the parent")
+    void givenANestedForm_whenSubmittingWithoutAButton_thenTheParentIsUntouchedAndTheButtonStillWorks() {
+        // given
+        var submitted = Model.of(false);
+        var root = new Form<Void>("root") {
+            @Override
+            protected void onSubmit() {
+                submitted.setObject(true);
+            }
+        };
+        root.add(new TextField<>("user", Model.of("Alice")), new CheckBox("notify", Model.of(true)));
+        root.add(new Form<Void>("nested").add(new TextField<>("city", Model.of("Bonn")), new Button("save")));
+        tester.startComponentInPage(root, Markup.of("""
+            <form wicket:id="root"><input wicket:id="user"><input type="checkbox" wicket:id="notify">
+              <div wicket:id="nested"><input wicket:id="city"><button wicket:id="save">Save</button></div>
+            </form>"""));
+        var nested = kit.form("nested").set("city", "Graz");
+        var request = tester.getRequest();
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(nested::submit);
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining("root:nested").hasMessageContaining("root form at root").hasMessageContaining("button");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+        nested.submit("save");
+        assertThat(submitted.getObject()).isFalse();
+        tester.assertModelValue("root:user", "Alice");
+        tester.assertModelValue("root:notify", true);
+        tester.assertModelValue("root:nested:city", "Graz");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"customer", "send", "save.x", "send.x", "saveAjax.x"})
     @DisplayName("R4.34 a second form with the same input name fails before it can change the pending input")
     void givenFormsSharingAnInputName_whenStartingTheSecond_thenTheFirstKeepsItsInput(String inputName) {
         // given
-        renderFormsSharingInput(inputName);
+        tester.startPage(pageWithSearchInput(inputName));
         kit.form("order").set("customer", "Alice");
         var previous = pendingInputs();
         var other = WicketTestkit.of(tester);
@@ -422,6 +806,30 @@ class FormHelperTests {
             .hasMessageStartingWith("a Form with id \"search\" (at search): ")
             .hasMessageContaining(inputName).hasMessageContaining("order");
         assertThat(pendingInputs()).isEqualTo(previous);
+        kit.form("order").submit();
+        tester.assertLabel("result", "Alice from Austria via form");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"shipping, order, search", "shipping.x, order, search",
+        "shipping, search, order", "shipping.x, search, order"})
+    @DisplayName("R4.34 a submit link outside its form reserves both submit markers in either order")
+    void givenAnExternalSubmitLink_whenOpeningEitherFormSecond_thenItsMarkerCannotBeOverwritten(
+            String inputName, String first, String second) {
+        // given
+        var page = pageWithSearchInput(inputName);
+        page.get("shipping").replaceWith(new SubmitLink("shipping", (Form<?>) page.get("order")));
+        tester.startPage(page);
+        kit.form(first);
+        var previous = pendingInputs();
+
+        // when
+        var failure = catchThrowable(() -> kit.form(second));
+
+        // then
+        assertThat(failure).isExactlyInstanceOf(AssertionError.class)
+            .hasMessageContaining(inputName).hasMessageContaining(first).hasMessageContaining(second);
+        assertThat(pendingInputs()).isEqualTo(previous);
     }
 
     @ParameterizedTest
@@ -429,7 +837,7 @@ class FormHelperTests {
     @DisplayName("R4.34 another form can use the same input name on the next request")
     void givenTheFirstFormWasSubmitted_whenSubmittingTheSecond_thenItUsesItsOwnInput(String inputName) {
         // given
-        renderFormsSharingInput(inputName);
+        tester.startPage(pageWithSearchInput(inputName));
         kit.form("order").set("customer", "Alice").submit();
 
         // when
@@ -452,6 +860,30 @@ class FormHelperTests {
 
         // then
         tester.assertModelValue("order:customer", "Alice");
+    }
+
+    @Test
+    @DisplayName("R4.34 disjoint nested forms can share their root's submit markers")
+    void givenTwoNestedForms_whenSubmittingOneThroughItsButton_thenOnlyThatFormUpdates() {
+        // given
+        var root = new Form<Void>("root");
+        for (var id : List.of("billing", "shipping")) {
+            root.add(new Form<Void>(id).add(new TextField<>("city", Model.of("Vienna")), new Button("save")));
+        }
+        tester.startComponentInPage(root, Markup.of("""
+            <form wicket:id="root">
+              <div wicket:id="billing"><input wicket:id="city"><button wicket:id="save">Save</button></div>
+              <div wicket:id="shipping"><input wicket:id="city"><button wicket:id="save">Save</button></div>
+            </form>"""));
+        var billing = kit.form("billing").set("city", "Graz");
+
+        // when
+        kit.form("shipping").set("city", "Salzburg");
+        billing.submit("save");
+
+        // then
+        tester.assertModelValue("root:billing:city", "Graz");
+        tester.assertModelValue("root:shipping:city", "Vienna");
     }
 
     @Test
@@ -508,6 +940,154 @@ class FormHelperTests {
             .hasMessage("a DropDownChoice with id \"speed\" (at order:speed): the component has a "
                 + "FormComponentUpdatingBehavior, which FormTester would run at once, losing the values set so far;"
                 + " use formTester() to select it anyway");
+    }
+
+    @Test
+    @DisplayName("R4.42 setAndAjax resolves the field once and sends the new input")
+    void givenALabelledField_whenSettingAndFiringBlur_thenTheSameFieldReceivesTheInput() {
+        // given
+        var page = new OrderFormPage();
+        page.get("order:customer").add(AjaxFormComponentUpdatingBehavior.onUpdate("blur", target -> {}));
+        tester.startPage(page);
+        var seen = new ArrayList<String>();
+        var field = byLabel("Customer").matching(c -> seen.add(c.getId()), "is recorded");
+        var form = kit.form("order");
+
+        // when
+        form.setAndAjax(field, "Globex", "blur");
+
+        // then
+        assertThat(seen).containsExactly("customer");
+        tester.assertModelValue("order:customer", "Globex");
+    }
+
+    @Test
+    @DisplayName("R4.42 setAndAjax by id uses the field in the helper's form")
+    void givenTwoCustomerFields_whenUpdatingSearchById_thenOnlyItsCustomerChanges() {
+        // given
+        tester.startPage(FormActionsPage.class);
+        var search = kit.form("search");
+
+        // when
+        search.setAndAjax("customer", "Alice", "change");
+
+        // then
+        tester.assertModelValue("search:customer", "Alice");
+        tester.assertModelValue("order:customer", "ACME");
+    }
+
+    static Stream<Arguments> chooseGermanyAndAjax() {
+        return Stream.of(
+            call("by id", form -> form.chooseAndAjax("country", "Germany", "change")),
+            call("by locator", form -> form.chooseAndAjax(country, "Germany", "change")),
+            call("predicate by id", form -> form.chooseAndAjax("country", String.class,
+                c -> c.startsWith("G"), "starts with G", "change")),
+            call("predicate by locator", form -> form.chooseAndAjax(country, String.class,
+                c -> c.startsWith("G"), "starts with G", "change")));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("chooseGermanyAndAjax")
+    @DisplayName("R4.42 chooseAndAjax updates shipping with the selected country")
+    void givenAnOrder_whenChoosingAndFiringChange_thenShippingUpdates(Consumer<FormHelper> choose) {
+        // given
+        var form = kit.form("order");
+
+        // when
+        choose.accept(form);
+
+        // then
+        tester.assertLabel("shipping", "Shipping to Germany");
+        tester.assertComponentOnAjaxResponse("shipping");
+    }
+
+    @Test
+    @DisplayName("R4.10 a combined Ajax call ends the helper's lifetime")
+    void givenAHelperUsedForChooseAndAjax_whenReusingItForSetAndAjax_thenItFailsBeforeLookingUpTheField() {
+        // given
+        var form = kit.form("order");
+        form.chooseAndAjax("country", "Germany", "change");
+
+        // when
+        var failure = catchThrowable(() -> form.setAndAjax("missing", "Alice", "blur"));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("call form again");
+    }
+
+    @Test
+    @DisplayName("R4.42 an ambiguous choice sends no Ajax request")
+    void givenSeveralMatchingChoices_whenChoosingAndFiringChange_thenTheInputStaysIntact() {
+        // given
+        var form = kit.form(order).choose(country, "Germany");
+        var previous = pendingInputs();
+        var request = tester.getRequest();
+
+        // when
+        var failure = catchThrowable(() -> form.chooseAndAjax(country, String.class, c -> true, "any", "change"));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("3 choices");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("R4.43 a missing event leaves the previous selection intact")
+    void givenAPendingSelection_whenChoosingWithAnUnknownEvent_thenNoInputChanges() {
+        // given
+        var form = kit.form("order").choose("country", "Germany");
+        var previous = pendingInputs();
+        var request = tester.getRequest();
+
+        // when
+        var failure = catchThrowable(() -> form.chooseAndAjax("country", "Switzerland", "blur"));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("no Ajax behavior");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("R4.43 ambiguous Ajax events leave pending text intact")
+    void givenTwoChangeBehaviors_whenSettingAndFiringChange_thenNoInputChanges() {
+        // given
+        var page = new OrderFormPage();
+        page.get("order:customer").add(AjaxEventBehavior.onEvent("change", target -> {}),
+            AjaxFormComponentUpdatingBehavior.onUpdate("change", target -> {}));
+        tester.startPage(page);
+        var form = kit.form("order").set("customer", "Globex");
+        var previous = pendingInputs();
+        var request = tester.getRequest();
+
+        // when
+        var failure = catchThrowable(() -> form.setAndAjax("customer", "Alice", "change"));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("2 Ajax behaviors");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
+    }
+
+    @Test
+    @DisplayName("R4.43 an event targeting another form fails before writing input")
+    void givenASearchSubmitOnTheOrder_whenSettingAndSubmittingByAjax_thenNoInputChanges() {
+        // given
+        var page = new OrderFormPage();
+        page.get("order:customer").add(new AjaxFormSubmitBehavior((Form<?>) page.get("search"), "blur") {});
+        tester.startPage(page);
+        var form = kit.form(order).set(customer, "Globex");
+        var previous = pendingInputs();
+        var request = tester.getRequest();
+
+        // when
+        var failure = catchThrowable(() -> form.setAndAjax(customer, "Alice", "blur"));
+
+        // then
+        assertThat(failure).isInstanceOf(AssertionError.class).hasMessageContaining("targets the form at search");
+        assertThat(tester.getRequest()).isSameAs(request);
+        assertThat(pendingInputs()).isEqualTo(previous);
     }
 
     @Test
@@ -1358,6 +1938,13 @@ class FormHelperTests {
         Locator<TextField> noLocator = null;
         String noId = null;
         return Stream.of(
+            call("setAndAjax(null, value, event)", form -> form.setAndAjax(noLocator, "Alice", "blur"), "field"),
+            call("setAndAjax(id, null, event)", form -> form.setAndAjax("customer", null, "blur"), "value"),
+            call("setAndAjax(field, value, null)", form -> form.setAndAjax(customer, "Alice", null), "event"),
+            call("chooseAndAjax(id, null, event)", form -> form.chooseAndAjax("country", null, "change"), "choice"),
+            call("chooseAndAjax(field, choice, null)", form -> form.chooseAndAjax(country, "Germany", null), "event"),
+            call("chooseAndAjax with null predicate",
+                form -> form.chooseAndAjax("country", String.class, null, "any", "change"), "predicate"),
             call("set(null locator, value)", form -> form.set(noLocator, "Globex"), "field"),
             call("set(null id, value)", form -> form.set(noId, "Globex"), "field"),
             call("set(field, null)", form -> form.set(customer, null), "value"),
@@ -1503,6 +2090,8 @@ class FormHelperTests {
         var fragile = locate(CheckBox.class).withId("fragile");
         return Stream.of(
             call("set", form -> form.set(locate(TextField.class).withId("coupon"), "SAVE10")),
+            call("setAndAjax", form -> form.setAndAjax("coupon", "SAVE10", "blur")),
+            call("chooseAndAjax", form -> form.chooseAndAjax(gift, "Germany", "change")),
             call("choose", form -> form.choose(gift, "Germany")),
             call("choose by predicate", form -> form.choose(gift, String.class, "Germany"::equals, "is Germany")),
             call("chooseMultiple",

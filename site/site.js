@@ -7,23 +7,26 @@
   var KEY = "wicket-testkit-theme";
   var MODES = ["auto", "light", "dark"];
   var themeBtn = document.querySelector(".theme-btn");
-  function stored() {
-    try { return localStorage.getItem(KEY) || "auto"; } catch (e) { return "auto"; }
-  }
-  function applyTheme(mode) {
+  var mode = "auto";
+  try {
+    var saved = localStorage.getItem(KEY);
+    if (MODES.indexOf(saved) !== -1) mode = saved;
+  } catch (e) { /* storage is optional */ }
+
+  function applyTheme() {
     if (mode === "auto") { document.documentElement.removeAttribute("data-theme"); }
     else { document.documentElement.setAttribute("data-theme", mode); }
     if (themeBtn) {
-      themeBtn.innerHTML = "<span class=\"lbl\">Theme: </span>" + mode;
+      themeBtn.querySelector(".mode").textContent = mode;
       themeBtn.setAttribute("aria-label", "Color theme: " + mode + ". Change it.");
     }
   }
-  applyTheme(stored());
+  applyTheme();
   if (themeBtn) {
     themeBtn.addEventListener("click", function () {
-      var next = MODES[(MODES.indexOf(stored()) + 1) % MODES.length];
-      try { localStorage.setItem(KEY, next); } catch (e) { /* the choice just isn't remembered */ }
-      applyTheme(next);
+      mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
+      applyTheme();
+      try { localStorage.setItem(KEY, mode); } catch (e) { /* keep the choice for this page */ }
     });
   }
 

@@ -732,8 +732,8 @@ class FailureMessageTests {
     }
 
     @Test
-    @DisplayName("R7.13 a criterion that throws while a hint is checked leaves out that hint")
-    void givenAPredicateThatThrowsWhenAskedASecondTime_whenLocatingOne_thenTheMessageHasNoInsideHints() {
+    @DisplayName("R7.11 inside hints use the original matches without repeating the predicate")
+    void givenAPredicateThatThrowsWhenAskedASecondTime_whenLocatingOne_thenTheMessageStillHasInsideHints() {
         // given
         var asked = new HashSet<Component>();
         Predicate<Label> onlyOnce = label -> {
@@ -753,6 +753,9 @@ class FailureMessageTests {
             Expected exactly one match for a Label with id "street" that is asked only once in CheckoutPage, \
             but found 2:
               - billing:street
-              - shipping:street""");
+              - shipping:street
+            To pick one, add:
+              - .inside(locate(Address.class).withId("billing")) for billing:street
+              - .inside(locate(Address.class).withId("shipping")) for shipping:street""");
     }
 }

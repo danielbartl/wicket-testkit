@@ -14,6 +14,8 @@ import dev.jbaby.wicket.testkit.fixtures.OrderPage;
 import dev.jbaby.wicket.testkit.fixtures.OrdersPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
@@ -107,10 +109,47 @@ class WicketTestkitTests {
             tester.assertLabel("counter:count", "1");
         }
 
+        @Test
+        @DisplayName("R1.2 a started instance can be located and asserted by its own path")
+        void givenAStartedInstance_whenLocatingThePanelItself_thenItsPathWorks() {
+            // given
+            var panel = tester.startComponentInPage(new CounterPanel("counter"));
+            var locator = locate(CounterPanel.class);
+
+            // when
+            var found = kit.one(locator);
+
+            // then
+            assertThat(found).isSameAs(panel);
+            kit.assertVisible(locator);
+            kit.assertLabel(locate(Label.class).withId("count"), "0");
+        }
+
+        @Test
+        @DisplayName("R1.2 a component started by class can be located even though its own path is prefixed")
+        void givenAPanelStartedByClass_whenLocatingIt_thenTheInstanceAndDescendantsAreAvailable() {
+            // given
+            var panel = tester.startComponentInPage(CounterPanel.class);
+            var locator = locate(CounterPanel.class);
+
+            // when
+            var found = kit.one(locator);
+
+            // then
+            assertThat(found).isSameAs(panel);
+            kit.assertLabel(locate(Label.class).withId("count"), "0");
+            assertThat(catchThrowable(() -> kit.assertVisible(locator))).isInstanceOf(AssertionError.class)
+                .hasMessageContaining(panel.getId() + ":" + panel.getId());
+        }
+
         static Stream<Arguments> callsThatNeedAPage() {
             return Stream.of(
                 call("pathOf", kit -> kit.pathOf(locate(Label.class))),
                 call("assertCount", kit -> kit.assertCount(locate(Label.class), 0)),
+                call("all", kit -> kit.all(locate(Label.class))),
+                call("exists", kit -> kit.exists(locate(Label.class))),
+                call("assertInfo", kit -> kit.assertInfo("Shipped")),
+                call("assertNoFeedback", WicketTestkit::assertNoFeedback),
                 call("one", kit -> kit.one(locate(Label.class))));
         }
 
@@ -168,6 +207,11 @@ class WicketTestkitTests {
                 call("assertOnAjaxResponse(null)", kit -> kit.assertOnAjaxResponse(null), "component"),
                 call("assertCount(null, n)", kit -> kit.assertCount(null, 1), "locator"),
                 call("pathOf(null)", kit -> kit.pathOf(null), "locator"),
+                call("all(null)", kit -> kit.all(null), "locator"),
+                call("exists(null)", kit -> kit.exists(null), "locator"),
+                call("assertError(null)", kit -> kit.assertError((Serializable[]) null), "expectedMessages"),
+                call("assertFeedback(level, null)", kit -> kit.assertFeedback(INFO, (Serializable) null),
+                    "expectedMessages"),
                 call("one(null)", kit -> kit.one(null), "locator"));
         }
 
@@ -741,6 +785,62 @@ class WicketTestkitTests {
             // then
             assertThat(path).isEqualTo("orders:1:customer");
             tester.assertLabel(path, "Globex");
+        }
+
+        @Test
+        @DisplayName("R8.3 all returns typed matches in tree order")
+        void givenRepeatedCustomers_whenAskingForAll_thenTheLabelsAreInTreeOrder() {
+            // given
+            var customers = locate(Label.class).withId("customer");
+
+            // when
+            List<Label> labels = kit.all(customers);
+
+            // then
+            assertThat(labels).extracting(Component::getPageRelativePath)
+                .containsExactly("orders:0:customer", "orders:1:customer", "orders:2:customer");
+        }
+
+        @Test
+        @DisplayName("R8.3 all can return no matches on the next page")
+        void givenNavigationToAnOrder_whenAskingForAllShipLinks_thenTheListIsEmpty() {
+            // given
+            var ship = locate(AjaxLink.class).withId("ship");
+            tester.clickLink("orders:1:details");
+
+            // when
+            var links = kit.all(ship);
+
+            // then
+            assertThat(links).isEmpty();
+        }
+
+        @Test
+        @DisplayName("R8.4 exists stops as soon as one component matches")
+        void givenThreeCustomers_whenTestingExistence_thenOnlyTheFirstIsRead() {
+            // given
+            var seen = new ArrayList<Label>();
+            var customers = locate(Label.class).withId("customer").matching(seen::add, "is recorded");
+
+            // when
+            boolean found = kit.exists(customers);
+
+            // then
+            assertThat(found).isTrue();
+            assertThat(seen).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("R8.4 exists respects explicit visibility")
+        void givenAHiddenLabel_whenLookingForAVisibleOne_thenItDoesNotExist() {
+            // given
+            var secret = locate(Label.class).withId("secret").visible();
+
+            // when
+            boolean found = kit.exists(secret);
+
+            // then
+            assertThat(found).isFalse();
         }
 
         @Test

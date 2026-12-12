@@ -22,11 +22,25 @@ sealed interface Criterion {
     /// Where a near miss of this criterion goes in a failure message; the type comes first, at 0.
     int nearMissOrder();
 
-    /// Whether this criterion may be tested only for components of the locator's type, and only
-    /// once they met every other criterion, because it reads the model object or label, or runs
-    /// the caller's predicate.
-    default boolean needsType() {
-        return false;
+    /// The order for evaluating criteria is independent of the order for explaining a miss.
+    /// Keep row membership ahead of reading a component's own model.
+    enum Stage {
+        STRUCTURE, ROW_PREDICATE, LABEL, MODEL, MODEL_PREDICATE, MATCHING
+    }
+
+    default Stage stage() {
+        return switch (this) {
+            case Visible v -> Stage.STRUCTURE;
+            case Enabled e -> Stage.STRUCTURE;
+            case Id id -> Stage.STRUCTURE;
+            case Inside inside -> Stage.STRUCTURE;
+            case InRowOf row -> Stage.STRUCTURE;
+            case InRowWhere row -> Stage.ROW_PREDICATE;
+            case LabelText label -> Stage.LABEL;
+            case ModelObject model -> Stage.MODEL;
+            case ModelObjectWhere model -> Stage.MODEL_PREDICATE;
+            case Matching matching -> Stage.MATCHING;
+        };
     }
 
     /// Whether the component is inside a row whose model object can be read and is accepted.
@@ -207,11 +221,6 @@ sealed interface Criterion {
         public int nearMissOrder() {
             return 5;
         }
-
-        @Override
-        public boolean needsType() {
-            return true;
-        }
     }
 
     /// The predicate is only ever applied to model objects of the given type.
@@ -239,11 +248,6 @@ sealed interface Criterion {
         public int nearMissOrder() {
             return 5;
         }
-
-        @Override
-        public boolean needsType() {
-            return true;
-        }
     }
 
     /// The predicate is only ever applied to components of the locator's type.
@@ -267,11 +271,6 @@ sealed interface Criterion {
         @Override
         public int nearMissOrder() {
             return 6;
-        }
-
-        @Override
-        public boolean needsType() {
-            return true;
         }
     }
 
@@ -353,11 +352,6 @@ sealed interface Criterion {
         @Override
         public int nearMissOrder() {
             return 8;
-        }
-
-        @Override
-        public boolean needsType() {
-            return true;
         }
     }
 }

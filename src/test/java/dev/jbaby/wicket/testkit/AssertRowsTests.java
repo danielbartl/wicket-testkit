@@ -65,6 +65,28 @@ class AssertRowsTests {
     }
 
     @Test
+    @DisplayName("R9.1 a ListView with reused items is compared in index order after scrolling back")
+    void givenReusedRows_whenMovingBackOneItem_thenTheTableFollowsTheRenderedOrder() {
+        // given
+        var page = new OrderTablePage();
+        var list = (ListView<?>) page.get("orders");
+        list.setReuseItems(true).setViewSize(2).setStartIndex(1);
+        tester.startPage(page);
+        kit.assertRows(orders, "| number |\n| 42 |\n| 44 |");
+        list.setStartIndex(0);
+        tester.startPage(page);
+
+        // when
+        kit.assertRows(orders, "| number |\n| 41 |\n| 42 |");
+        var backwards = catchThrowable(() -> kit.assertRows(orders, "| number |\n| 42 |\n| 41 |"));
+
+        // then
+        assertThat(tester.getLastResponseAsString()).containsSubsequence(">41<", ">42<");
+        assertThat(backwards).isInstanceOf(AssertionFailedError.class);
+        assertThat(list.iterator().next().getId()).isEqualTo("1");
+    }
+
+    @Test
     @DisplayName("R9.1 columns can come in any order, blank lines don't count and whitespace counts as one space")
     void givenATableWithBlankLinesAndExtraSpaces_whenComparingTheRows_thenItPasses() {
         // given

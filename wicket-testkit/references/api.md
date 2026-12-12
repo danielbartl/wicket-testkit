@@ -1,4 +1,4 @@
-# wicket-testkit API (0.3.0)
+# wicket-testkit API (0.4.0)
 
 Every method, what it does, and how it fails. The Javadoc of the library has an example for
 each; the user guide is at https://danielbartl.github.io/wicket-testkit/guide.html.
@@ -14,14 +14,15 @@ each; the user guide is at https://danielbartl.github.io/wicket-testkit/guide.ht
 
 ## Locator
 
-`dev.jbaby.wicket.testkit.locator.Locator<T extends Component>`. Immutable: every method returns
-a new locator. Uses wicket-core only, so it works on any component tree.
+`dev.jbaby.wicket.testkit.locator.Locator<T extends Component>`. Each refinement returns a new locator.
+The locator is immutable and uses only wicket-core, so it works on any component tree.
 
 | Method | Matches / does |
 |---|---|
 | `static locate(Class<T> type)` | components of that type, subtypes included |
+| `static byLabel(String text)` | shorthand for `locate(FormComponent.class).withLabel(text)`, returning `Locator<FormComponent<?>>` |
 | `withId(String id)` | that `wicket:id` |
-| `withLabel(String text)` | components whose label (`ILabelProvider.getLabel()`, set by `setLabel` or `<wicket:label>`) equals the text; whitespace normalized, non-breaking spaces included; matches the label as written or as text without tags and with entities decoded |
+| `withLabel(String text)` | components whose label (`ILabelProvider.getLabel()`, set by `setLabel` or `<wicket:label>`) equals the text; whitespace normalized, non-breaking spaces included; matches the label as written or as text without tags or comments and with character references decoded once, preserving comparisons in plain text |
 | `withModelObject(Object value)` | model object `equals` the value; `null` matches a `null` model object; an unreadable model object doesn't match |
 | `withModelObject(Class<M>, Predicate<? super M>, String description)` | model object of that type that passes the predicate; `int.class` means `Integer` |
 | `visible()` | visible in hierarchy (the component and every parent) |
@@ -37,9 +38,8 @@ a new locator. Uses wicket-core only, so it works on any component tree.
 | `toString()` | the description used in failure messages |
 
 - The root itself is never a candidate, only its descendants.
-- Model objects, labels and predicates are read only once a component met its type and every
-  other criterion, whatever order the refinements were written in. Unrelated models are never
-  loaded.
+- After structural checks, a locator checks row predicates, labels, model equality, model
+  predicates and finally `matching` predicates. Checks of the same kind run in insertion order.
 - Blank descriptions or names throw `IllegalArgumentException`; `null` arguments throw
   `NullPointerException` naming the parameter (except `withModelObject(null)`).
 - Description order: `visible`/`enabled` before the type, then id, label, model object,
@@ -54,25 +54,33 @@ method resolves its locator against `tester.getLastRenderedPage()` at the time o
 | Method | Delegates to / does |
 |---|---|
 | `click(Locator<?>)` | `WicketTester.clickLink`, through Ajax for Ajax links |
-| `ajax(Locator<?>, String event)` | `executeAjaxEvent`; fails if the component has no Ajax behavior for the event; sends no form input |
+| `ajax(Locator<?>, String event)` | `executeAjaxEvent` uses the current request, including pending input. Fails if no Ajax behavior matches. |
 | `form(Locator<? extends Form>)` | a `FormHelper` for the form, starting from its current values |
 | `form(String id)` | the same for `locate(Form.class).withId(id)` |
 | `assertLabel(Locator<? extends Label>, String)` | `assertLabel` |
 | `assertVisible`, `assertInvisible`, `assertEnabled`, `assertDisabled` (`Locator<?>`) | their WicketTester namesakes |
 | `assertModelObject(Locator<?>, Object)` | `assertModelValue`; `null` asserts no model object |
-| `assertFeedback(Locator<? extends FeedbackPanel>, int level, Serializable...)` | `assertFeedback`: the panel shows exactly these messages, any order, each at that level |
-| `assertNoFeedback(Locator<? extends FeedbackPanel>)` | the panel shows no messages, at any level |
+| `assertFeedback(int level, Serializable...)` | checks all messages of the only visible feedback panel at this level |
+| `assertDebug`, `assertInfo`, `assertSuccess`, `assertWarning`, `assertError`, `assertFatal` | take `Serializable...` messages and use the named level on the only visible panel |
+| `assertNoFeedback()` | requires exactly one visible panel with an empty filtered model |
+| `assertFeedback(Locator<? extends FeedbackPanel>, int level, Serializable...)` | `assertFeedback`: the filtered panel model contains these messages, in any order, each at that level |
+| `assertNoFeedback(Locator<? extends FeedbackPanel>)` | the filtered panel model is empty at every level |
 | `assertFeedbackOn(Locator<?>, int level, Serializable...)` | `assertFeedbackMessages` with a `ComponentFeedbackMessageFilter`: the component has exactly these messages, any order, each at that level |
 | `assertNoFeedbackOn(Locator<?>)` | the component has no messages, at any level |
 | `assertOnAjaxResponse(Locator<?>)` | `assertComponentOnAjaxResponse` |
 | `assertCount(Locator<?>, int)` | exactly n matches, zero included |
 | `assertRows(Locator<? extends AbstractRepeater>, String table)` | the repeater's visible rows equal the table; see below |
+| `all(Locator<T>)` | typed `List<T>` of all matches in tree order, possibly empty |
+| `exists(Locator<?>)` | stops at the first match, including hidden components unless `visible()` is specified |
 | `one(Locator<T>)` | the located component, typed |
 | `pathOf(Locator<?>)` | its page-relative path, for any WicketTester method |
 
 - `click`, `ajax`, `form`, `assertLabel`, `assertModelObject`, `assertEnabled`, `assertDisabled`,
   `assertFeedback`, `assertNoFeedback` and `assertRows` fail on a component that is not visible
   in hierarchy, because WicketTester looks those up as visible only.
+- Panel assertions include messages beyond the panel's `setMaxMessages` display limit.
+  Both panel and field assertions count duplicates, reject null messages and accept displayed
+  validation text. If several panels are visible, supply an explicit panel locator.
 - Levels are `FeedbackMessage`'s `DEBUG`, `INFO`, `SUCCESS`, `WARNING`, `ERROR`, `FATAL`,
   compared exactly. A message at another level fails with
   `expected only INFO messages, but found ERROR "Order saved."`. Another int, or no messages,
@@ -84,14 +92,15 @@ method resolves its locator against `tester.getLastRenderedPage()` at the time o
 ## FormHelper
 
 Returned by `kit.form(…)`. Fields, buttons and other components are located among the form's
-descendants only, at any depth. Every method except `submit` and `ajax` returns the helper, so
-calls chain.
+descendants only, at any depth. Edits return the helper for chaining. `submit`, `ajax`,
+`setAndAjax` and `chooseAndAjax` return `void` and send a request. Call `kit.form(…)`
+again after any request. All wrappers of the same tester share one helper per form per request.
 
-Every method takes a locator or a `wicket:id`. The id stands for this locator:
+Pass a locator or a `wicket:id` to identify a component.
 
 | Method | Locator for the id |
 |---|---|
-| `set`, `choose`, `chooseMultiple` | `locate(FormComponent.class).withId(id)` |
+| `set`, `choose`, `chooseMultiple`, `setAndAjax`, `chooseAndAjax` | `locate(FormComponent.class).withId(id)` |
 | `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
 | `submit` | `locate(Component.class).withId(id)` that is an `IFormSubmittingComponent` ("submits a form") |
 | `ajax` | `locate(Component.class).withId(id)` |
@@ -107,8 +116,11 @@ With an id, failures are those of that locator, but the prefix names the class f
 | `chooseMultiple(field, Object... choices)` | `FormTester.selectMultiple(…, replace)`: exactly these choices; none clears; also on a `CheckGroup` |
 | `chooseMultiple(field, Class<C>, Predicate<? super C>, String description)` | the same for every choice of that type the predicate accepts |
 | `check(checkBox)`, `uncheck(checkBox)` | `FormTester.setValue` with `true` / `false` |
+| `setAndAjax(field, String value, String event)` | sets input and fires the event on the same field |
+| `chooseAndAjax(field, Object choice, String event)` | selects a choice and fires its event |
+| `chooseAndAjax(field, Class<C>, Predicate<? super C>, String description, String event)` | selects one matching choice and fires its event |
 | `ajax(component, String event)` | `executeAjaxEvent` with the values set so far |
-| `submit()` | `FormTester.submit()` |
+| `submit()` | `FormTester.submit()` targets the root form. Use a button for a nested form. |
 | `submit(button)` | `FormTester.submit(Component)`: Ajax for `AjaxButton`/`AjaxSubmitLink` |
 | `formTester()` | the `FormTester`, with the values set so far, e.g. for `setFile` or `select(path, index)` |
 
@@ -120,26 +132,27 @@ With an id, failures are those of that locator, but the prefix names the class f
 - The description completes "a Country that …". Blank descriptions throw
   `IllegalArgumentException`.
 
-Fails with an `AssertionError` (message: prefix plus reason) when:
+The helper checks the event before writing a combined edit. A field update checks the inner
+fields processed by its behavior. Only the first behavior of a page-level event receives
+pending input. The testkit checks input names up front and checks later submissions against
+the values and fields left by earlier behaviors.
 
-- the field or button is not enabled in hierarchy (`set`, `choose`, `chooseMultiple`, `check`,
-  `uncheck`, `submit(button)`): `the component is not enabled in hierarchy`;
-- it is hidden: `the component is not visible in hierarchy`;
-- a chosen radio or check is hidden or disabled:
-  `the choice "night" (at shipping:speed:night) is not enabled in hierarchy` (or `visible`);
-- `choose` meets a `FormComponentUpdatingBehavior`, which FormTester would run at once, losing
-  the values set so far;
-- the field has no choices to choose from:
-  `the component has no choices; choose works on an AbstractChoice or a RadioGroup` (or
-  `chooseMultiple works on a ListMultipleChoice or a CheckGroup`);
-- `choose`/`chooseMultiple` gets a choice the field doesn't have:
-  `the component has no choice "France"; its choices are "Austria", "Germany", …` (at most 10,
-  then `and k more`), or `… no choice 12 of type Long; its choices, of type Integer, are …` when
-  the classes differ. When a choice of the same class shows the same but isn't equal, it ends
-  `; one of them shows the same but isn't equal, so Country may not implement equals; choose by a predicate instead`;
-- the predicate accepts none: `the component has no choice that is a Country that has code FR; its choices are …`,
-  or, for `choose`, several: `the component has 2 choices that are a Country that …: …`;
-- the tester has handled another request since the helper was created.
+The following conditions raise an `AssertionError` with the locator and path.
+
+- Input names or submit markers conflict within the receiving root form or with pending
+  input. The helper checks names on opening, before each edit and before submission.
+- A helper event matches zero or several behaviors, a submitter or Ajax submission targets
+  another form, `submit()` targets a nested form, or `set` targets a submitter.
+- A choice is disabled. The helper checks `AbstractChoice.isDisabled` and fails if module
+  access prevents the check.
+- A field, option or button is hidden or disabled in the hierarchy. For example,
+  `the choice "night" (at shipping:speed:night) is not enabled in hierarchy`.
+- `choose` encounters a `FormComponentUpdatingBehavior` that would submit immediately.
+- The field has no choices or lacks the requested value. The message lists up to ten
+  available choices and includes types if the requested and available types differ.
+  When a choice looks identical but fails equality, try a typed predicate.
+- A predicate accepts no choices or accepts multiple choices for `choose`.
+- The tester has handled another request since the helper was created.
 
 ## Tables for assertRows
 
@@ -155,8 +168,9 @@ Fails with an `AssertionError` (message: prefix plus reason) when:
   depth inside the row), converted by its converter as Wicket renders it but without escaping
   markup; whitespace collapsed to single spaces, non-breaking spaces included. A hidden component
   is an empty cell; a hidden row is left out.
-- Rows are the direct children of the located repeater (`ListView`, `DataView`,
-  `RepeatingView`, …). A `DataTable` doesn't work: all its cells have the id `cell`.
+- Rows are direct children of the located repeater. A `ListView` follows item index order,
+  including reused items. Other repeaters follow component tree order. A `DataTable` has the same id
+  `cell` for every cell, so its columns cannot be distinguished.
 - A malformed table throws `IllegalArgumentException` naming the line (no header, a line not
   delimited by `|`, a blank id, a row with another number of cells).
 - A row without exactly one component for a column fails:
@@ -212,12 +226,29 @@ visible; for each of at most 5 matches, `.inside(locate(X.class)) for <path>`, o
 `.inside(locate(X.class).withId("id")) for <path>`, by the highest ancestor that holds no other
 match (ids that are numbers skipped), only if it picks exactly that match;
 `.inRowOf(<element>) for the row you mean; each match is in a row of ListView "orders"` when
-each match is in its own row of one repeater and the locator has no `inRowOf`.
+each match is in its own row of one repeater, the elements are readable, distinct and
+non-null, and the locator has no `inRowOf`. The testkit checks `inside` suggestions against
+the original matches without rerunning predicates.
 
 `assertCount`: `Expected 2 matches for … in OrdersPage, but found 3:` and the paths, without
 hints.
 
 ## Versions
+
+For 0.3.0 on Wicket 11 and Java 21, use these alternatives.
+
+| 0.4.0 | In 0.3.0 |
+|---|---|
+| `kit.all(locator)` and `kit.exists(locator)` | `locator.all(tester.getLastRenderedPage())` and `locator.existsIn(tester.getLastRenderedPage())` |
+| `byLabel("Customer")` | `locate(TextField.class).withLabel("Customer")` |
+| `kit.assertInfo("Saved.")` or `kit.assertFeedback(INFO, "Saved.")` | `kit.assertFeedback(panel, INFO, "Saved.")` |
+| `kit.assertNoFeedback()` | `kit.assertNoFeedback(panel)` |
+| `form.setAndAjax(field, value, event)` | `form.set(field, value).ajax(field, event)` |
+| `form.chooseAndAjax(field, choice, event)` | `form.choose(field, choice).ajax(field, event)` |
+
+On 0.3.0, share one kit across page objects, put label and model checks before dependent
+`matching` predicates, and use wrapper classes for choice predicates. Reused `ListView`
+items follow tree order in that version.
 
 0.2.0 (the version for Wicket 10 on Java 17) differs; write these there:
 

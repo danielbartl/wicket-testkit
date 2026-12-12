@@ -11,6 +11,7 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
+import org.apache.wicket.markup.html.form.FormComponent;
 import org.apache.wicket.util.visit.IVisit;
 
 /// Finds Wicket components by what they are instead of by their path: their type, `wicket:id`,
@@ -31,6 +32,10 @@ import org.apache.wicket.util.visit.IVisit;
 /// A locator finds components among the descendants of a root, a page or any other container,
 /// in tree order. It doesn't filter by visibility unless [#visible()] is called, so the same
 /// locator works for asserting that something is invisible.
+///
+/// After the type and structural checks, a locator checks row predicates, labels, model
+/// equality, model predicates and finally `matching` predicates. Checks of the same kind
+/// run in the order you added them. A failed check skips subsequent predicates.
 ///
 /// @param <T> the type of the components it finds
 public final class Locator<T extends Component> {
@@ -60,6 +65,22 @@ public final class Locator<T extends Component> {
         return new Locator<>(notNull(type, "type"), List.of(), null);
     }
 
+    /// Finds form components by label, as `locate(FormComponent.class).withLabel(text)` does.
+    /// Use [#withLabel] on a typed locator to restrict the search to a particular field type.
+    ///
+    /// ```java
+    /// kit.form("order").set(byLabel("Customer"), "Globex").submit();
+    /// ```
+    ///
+    /// @param text the label's text
+    /// @return a locator for form components with that label
+    public static Locator<FormComponent<?>> byLabel(String text) {
+        // Every FormComponent has some model type. The class literal erases it.
+        @SuppressWarnings("unchecked")
+        var fieldType = (Class<FormComponent<?>>) (Class<?>) FormComponent.class;
+        return locate(fieldType).withLabel(text);
+    }
+
     /// Narrows this locator down to components with a `wicket:id`.
     ///
     /// ```java
@@ -80,8 +101,9 @@ public final class Locator<T extends Component> {
     ///
     /// The label is the text of the component's label model. Wicket sets it from `setLabel`, or
     /// from the text of a `<wicket:label>` in the markup; a plain `<label wicket:for>` leaves it
-    /// unset. Whitespace at either end doesn't count, and every run of whitespace counts as one
-    /// space. A label that can't be read doesn't match.
+    /// unset. It matches both as written and as text with tags and comments removed and
+    /// entities decoded. Whitespace at either end doesn't count, and every run of whitespace
+    /// counts as one space. A label that can't be read doesn't match.
     ///
     /// @param text the label's text
     /// @return a new locator with this criterion added
@@ -95,8 +117,8 @@ public final class Locator<T extends Component> {
     /// locate(Label.class).withModelObject("ACME")
     /// ```
     ///
-    /// The model object is read only once a component met every other criterion; a model object
-    /// that can't be read doesn't match.
+    /// The locator checks the component's type, position, state, id and label before reading
+    /// its model object. A model object that can't be read doesn't match.
     ///
     /// @param modelObject the model object, compared with `equals`; `null` matches components
     ///     whose model object is `null`
@@ -114,8 +136,8 @@ public final class Locator<T extends Component> {
     /// locate(OrderPanel.class).withModelObject(Order.class, o -> o.getId() == 42, "has id 42")
     /// ```
     ///
-    /// The model object is read only once a component met every other criterion; a model object
-    /// that can't be read doesn't match.
+    /// The locator checks the component's type, position, state, id and label before reading
+    /// its model object. A model object that can't be read doesn't match.
     ///
     /// @param modelObjectType the type the model object has to be of
     /// @param predicate the check the model object has to pass
@@ -214,7 +236,8 @@ public final class Locator<T extends Component> {
     /// locate(TextField.class).matching(FormComponent::isRequired, "is required")
     /// ```
     ///
-    /// The predicate is applied only once a component met every other criterion.
+    /// The predicate runs after all other kinds of refinement. Multiple `matching`
+    /// predicates run in the order you added them.
     ///
     /// @param predicate the check a component has to pass
     /// @param description what the predicate checks, completing "a TextField that …"
@@ -308,12 +331,12 @@ public final class Locator<T extends Component> {
         return found != null;
     }
 
-    /// A copy with one more criterion and without the name. Criteria that read the model object or
-    /// run a predicate go last, so they only see components that met everything else.
+    /// A copy with one more criterion and without the name. The stable sort preserves the
+    /// caller's order within each stage for both matching and failure diagnostics.
     private Locator<T> with(Criterion criterion) {
         var more = new ArrayList<>(criteria);
         more.add(criterion);
-        more.sort(Comparator.comparing(Criterion::needsType));
+        more.sort(Comparator.comparing(Criterion::stage));
         return new Locator<>(type, List.copyOf(more), null);
     }
 
@@ -382,15 +405,14 @@ public final class Locator<T extends Component> {
         return Optional.of(new FailureMessage.NearMiss(component, missed.whatDiffers(component), missed.nearMissOrder()));
     }
 
-    /// What a component misses. Once it missed its type or a criterion, the criteria that need the
-    /// type are not tested (R4.4) and count as missed, untested; a criterion that throws counts as
-    /// missed too.
+    /// Structural differences still help explain a miss. After any miss, skip the remaining
+    /// model, label and predicate checks and count them as untested (R4.4).
     private Misses misses(Component component) {
         var ofType = type.isInstance(component);
         var missed = new ArrayList<Criterion>();
         var untested = 0;
         for (var criterion : criteria) {
-            if (criterion.needsType() && (!ofType || !missed.isEmpty())) {
+            if (criterion.stage() != Criterion.Stage.STRUCTURE && (!ofType || !missed.isEmpty())) {
                 untested++;
             } else if (!passes(criterion, component)) {
                 missed.add(criterion);
@@ -462,26 +484,23 @@ public final class Locator<T extends Component> {
             (adjectives.isEmpty() ? "" : adjectives + " ") + Words.className(type)));
         appendPhrases(text, Criterion.Id.class);
         appendPhrases(text, Criterion.LabelText.class);
-        appendPhrases(text, Criterion.ModelObject.class, Criterion.ModelObjectWhere.class);
+        appendPhrases(text, Criterion.ModelObject.class);
+        appendPhrases(text, Criterion.ModelObjectWhere.class);
         var matching = phrases(Criterion.Matching.class).collect(joining(" and "));
         if (!matching.isEmpty()) {
             text.append(" that ").append(matching);
         }
         appendPhrases(text, Criterion.Inside.class);
-        appendPhrases(text, Criterion.InRowOf.class, Criterion.InRowWhere.class);
+        appendPhrases(text, Criterion.InRowOf.class);
+        appendPhrases(text, Criterion.InRowWhere.class);
         return text.toString();
     }
 
-    @SafeVarargs
-    private void appendPhrases(StringBuilder text, Class<? extends Criterion>... kinds) {
-        phrases(kinds).forEach(phrase -> text.append(' ').append(phrase));
+    private void appendPhrases(StringBuilder text, Class<? extends Criterion> kind) {
+        phrases(kind).forEach(phrase -> text.append(' ').append(phrase));
     }
 
-    /// The phrases of the criteria of any of these kinds, in the order they were given.
-    @SafeVarargs
-    private Stream<String> phrases(Class<? extends Criterion>... kinds) {
-        return criteria.stream()
-            .filter(criterion -> Stream.of(kinds).anyMatch(kind -> kind.isInstance(criterion)))
-            .map(Criterion::phrase);
+    private Stream<String> phrases(Class<? extends Criterion> kind) {
+        return criteria.stream().filter(kind::isInstance).map(Criterion::phrase);
     }
 }

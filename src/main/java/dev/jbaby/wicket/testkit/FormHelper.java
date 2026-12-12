@@ -3,7 +3,7 @@ package dev.jbaby.wicket.testkit;
 import static dev.jbaby.wicket.testkit.WicketTestkit.delegate;
 import static dev.jbaby.wicket.testkit.WicketTestkit.notNull;
 import static dev.jbaby.wicket.testkit.WicketTestkit.prefix;
-import static dev.jbaby.wicket.testkit.WicketTestkit.requireAjaxBehavior;
+import static dev.jbaby.wicket.testkit.WicketTestkit.requireAjaxBehaviors;
 import static dev.jbaby.wicket.testkit.WicketTestkit.requireVisible;
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
 
@@ -11,16 +11,19 @@ import static java.util.stream.Collectors.joining;
 
 import dev.jbaby.wicket.testkit.locator.Locator;
 import dev.jbaby.wicket.testkit.locator.Words;
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
+import org.apache.wicket.ajax.form.AjaxFormSubmitBehavior;
 import org.apache.wicket.ajax.markup.html.form.AjaxButton;
 import org.apache.wicket.ajax.markup.html.form.AjaxSubmitLink;
 import org.apache.wicket.markup.html.form.AbstractChoice;
@@ -57,8 +60,9 @@ import org.apache.wicket.util.tester.WicketTester;
 ///
 /// A form helper lives for one request. Until the tester handles another one, `form` returns the
 /// same helper for the same form across all wrappers of the tester. Forms that share input
-/// names need separate requests. After a submit, an Ajax event or any other request, call
-/// `form` again.
+/// names need separate requests. Before each edit the helper checks the field's current
+/// input name and fails with an `AssertionError` if another component owns it. After a
+/// submit, an Ajax event or any other request, call `form` again.
 ///
 /// For an `AbstractChoice`, `choose` and `chooseMultiple` check the protected `isDisabled`
 /// method and fail if it is inaccessible. They cannot detect options disabled only in custom
@@ -93,15 +97,27 @@ public final class FormHelper {
     /// @param field the locator of the field, inside this form
     /// @param value the input, as a user would type it
     /// @return this helper
-    /// @throws AssertionError also if the field is not enabled in hierarchy
+    /// @throws AssertionError also if the field is not enabled in hierarchy or is a submitter
     public FormHelper set(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
             String value) {
         notNull(field, "field");
         notNull(value, "value");
         requireCurrent();
-        var located = locateUsable(field);
-        delegate(field, located, () -> formTester.setValue(located, value));
+        setInput(field, locateUsable(field), value);
         return this;
+    }
+
+    private void writeInput(Locator<?> field, Component located, Runnable write) {
+        PendingForms.of(tester).reserveInput(field, form, (FormComponent<?>) located);
+        delegate(field, located, write);
+    }
+
+    private void setInput(Locator<?> field, Component located, String value) {
+        if (located instanceof IFormSubmittingComponent) {
+            throw new AssertionError(prefix(field, located)
+                + "setting this component would mark it as the submitter. Use submit instead.");
+        }
+        writeInput(field, located, () -> formTester.setValue(located, value));
     }
 
     /// Sets the input of the field with a `wicket:id`, as [#set(Locator, String)] does with
@@ -144,12 +160,15 @@ public final class FormHelper {
         notNull(field, "field");
         notNull(choice, "choice");
         requireCurrent();
-        var located = locateUsable(field);
+        chooseValue(field, locateUsable(field), choice);
+        return this;
+    }
+
+    private void chooseValue(Locator<?> field, Component located, Object choice) {
         var choices = singleChoiceField(field, located);
         requireNoUpdatingBehavior(field, located);
         var index = choices.formTesterIndex(field, located, indexOf(field, located, choices.choices(), choice));
-        delegate(field, located, () -> formTester.select(formRelativePath(located), index));
-        return this;
+        writeInput(field, located, () -> formTester.select(formRelativePath(located), index));
     }
 
     /// Selects a choice of the choice field with a `wicket:id`, as [#choose(Locator, Object)]
@@ -193,7 +212,11 @@ public final class FormHelper {
         notNull(field, "field");
         var accepts = accepting(type, predicate, description);
         requireCurrent();
-        var located = locateUsable(field);
+        chooseMatching(field, locateUsable(field), accepts);
+        return this;
+    }
+
+    private void chooseMatching(Locator<?> field, Component located, Accepting accepts) {
         var choices = singleChoiceField(field, located);
         requireNoUpdatingBehavior(field, located);
         var indexes = indexesOf(field, located, choices.choices(), accepts);
@@ -203,8 +226,7 @@ public final class FormHelper {
                 + listed(indexes.stream().map(choices.choices()::get).toList()));
         }
         var index = choices.formTesterIndex(field, located, indexes.get(0));
-        delegate(field, located, () -> formTester.select(formRelativePath(located), index));
-        return this;
+        writeInput(field, located, () -> formTester.select(formRelativePath(located), index));
     }
 
     /// Selects the one choice of a type that a predicate accepts, of the choice field with a
@@ -250,6 +272,12 @@ public final class FormHelper {
         Stream.of(notNull(choices, "choices")).forEach(choice -> notNull(choice, "choices"));
         requireCurrent();
         var located = locateUsable(field);
+        // Clearing needs no option lookup or disabled checks. In particular, avoid rebuilding
+        // a ListMultipleChoice's old value, which searches the list for every selected option.
+        if (choices.length == 0 && (located instanceof ListMultipleChoice<?> || located instanceof CheckGroup<?>)) {
+            selectAll(field, located, new int[0]);
+            return this;
+        }
         var available = multipleChoiceField(field, located);
         var indexes = Stream.of(choices)
             .mapToInt(choice -> available.formTesterIndex(field, located,
@@ -390,8 +418,120 @@ public final class FormHelper {
         notNull(field, "field");
         requireCurrent();
         var located = locateUsable(field);
-        delegate(field, located, () -> formTester.setValue(located, Boolean.toString(checked)));
+        writeInput(field, located, () -> formTester.setValue(located, Boolean.toString(checked)));
         return this;
+    }
+
+    /// Sets a field as in [#set(Locator, String)], then fires [#ajax(Locator, String)] on that
+    /// same field. Checks the event before changing input. Call `form` again after the request.
+    ///
+    /// ```java
+    /// kit.form("order").setAndAjax(byLabel("Customer"), "Globex", "blur");
+    /// ```
+    ///
+    /// @param field the field locator inside this form
+    /// @param value the input to send
+    /// @param event the event to fire
+    public void setAndAjax(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
+            String value, String event) {
+        notNull(value, "value");
+        inputAndAjax(field, event, located -> setInput(field, located, value));
+    }
+
+    /// Calls [#setAndAjax(Locator, String, String)] on the field with this `wicket:id`.
+    ///
+    /// ```java
+    /// kit.form("order").setAndAjax("customer", "Globex", "blur");
+    /// ```
+    ///
+    /// @param field the field's `wicket:id`
+    /// @param value the input to send
+    /// @param event the event to fire
+    public void setAndAjax(String field, String value, String event) {
+        notNull(value, "value");
+        notNull(event, "event");
+        setAndAjax(byId(locate(FormComponent.class), field, "field"), value, event);
+    }
+
+    /// Selects a choice as in [#choose(Locator, Object)], then fires [#ajax(Locator, String)]
+    /// on the same field. Checks the event before changing input. Call `form` again afterwards.
+    ///
+    /// ```java
+    /// kit.form("order").chooseAndAjax(byLabel("Country"), "Germany", "change");
+    /// ```
+    ///
+    /// @param field the choice field locator inside this form
+    /// @param choice the choice, compared with `equals`
+    /// @param event the event to fire
+    public void chooseAndAjax(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
+            Object choice, String event) {
+        notNull(choice, "choice");
+        inputAndAjax(field, event, located -> chooseValue(field, located, choice));
+    }
+
+    /// Calls [#chooseAndAjax(Locator, Object, String)] on the field with this `wicket:id`.
+    ///
+    /// ```java
+    /// kit.form("order").chooseAndAjax("country", "Germany", "change");
+    /// ```
+    ///
+    /// @param field the field's `wicket:id`
+    /// @param choice the choice, compared with `equals`
+    /// @param event the event to fire
+    public void chooseAndAjax(String field, Object choice, String event) {
+        notNull(choice, "choice");
+        notNull(event, "event");
+        chooseAndAjax(byId(locate(FormComponent.class), field, "field"), choice, event);
+    }
+
+    /// Selects the unique choice as in [#choose(Locator, Class, Predicate, String)] and
+    /// fires the event on the same field, as in [#chooseAndAjax(Locator, Object, String)].
+    ///
+    /// ```java
+    /// form.chooseAndAjax(byLabel("Country"), Country.class, c -> c.code().equals("DE"), "has code DE", "change");
+    /// ```
+    ///
+    /// @param field the choice field locator inside this form
+    /// @param type the type of the choice
+    /// @param predicate the check the choice has to pass
+    /// @param description the check in words, completing "a Country that …"
+    /// @param event the event to fire
+    /// @param <C> the type of the choice
+    public <C> void chooseAndAjax(@SuppressWarnings("rawtypes") Locator<? extends FormComponent> field,
+            Class<C> type, Predicate<? super C> predicate, String description, String event) {
+        var accepts = accepting(type, predicate, description);
+        inputAndAjax(field, event, located -> chooseMatching(field, located, accepts));
+    }
+
+    /// Calls [#chooseAndAjax(Locator, Class, Predicate, String, String)] by `wicket:id`.
+    ///
+    /// ```java
+    /// form.chooseAndAjax("country", Country.class, c -> c.code().equals("DE"), "has code DE", "change");
+    /// ```
+    ///
+    /// @param field the field's `wicket:id`
+    /// @param type the type of the choice
+    /// @param predicate the check the choice has to pass
+    /// @param description the check in words, completing "a Country that …"
+    /// @param event the event to fire
+    /// @param <C> the type of the choice
+    public <C> void chooseAndAjax(String field, Class<C> type, Predicate<? super C> predicate,
+            String description, String event) {
+        accepting(type, predicate, description);
+        notNull(event, "event");
+        chooseAndAjax(byId(locate(FormComponent.class), field, "field"), type, predicate, description, event);
+    }
+
+    /// A failed event check must leave earlier input intact. Keep the resolved field so
+    /// a predicate cannot pick another component or fail on a second lookup after the edit.
+    private void inputAndAjax(Locator<?> field, String event, Consumer<Component> input) {
+        notNull(field, "field");
+        notNull(event, "event");
+        requireCurrent();
+        var located = locateUsable(field);
+        requireSingleAjaxBehavior(field, located, event, PendingForms.Input.AFTER_EDIT);
+        input.accept(located);
+        delegate(field, located, () -> tester.executeAjaxEvent(located, event));
     }
 
     /// Fires an Ajax event on a component inside the form, sending the values set so far, as
@@ -406,13 +546,13 @@ public final class FormHelper {
     ///
     /// @param component the locator of the component, inside this form
     /// @param event the event, such as `change` or `blur`
-    /// @throws AssertionError also if the component has no Ajax behavior or several for the event
+    /// @throws AssertionError also if the event matches no Ajax behavior or several, or submits another form
     public void ajax(Locator<?> component, String event) {
         notNull(component, "component");
         notNull(event, "event");
         requireCurrent();
         var located = requireVisible(component, component.one(form));
-        requireSingleAjaxBehavior(component, located, event);
+        requireSingleAjaxBehavior(component, located, event, PendingForms.Input.CURRENT);
         delegate(component, located, () -> tester.executeAjaxEvent(located, event));
     }
 
@@ -432,13 +572,22 @@ public final class FormHelper {
         ajax(byId(locate(Component.class), component, "component"), event);
     }
 
-    /// Submits the form with the values set so far, as `FormTester.submit()` does.
+    /// Submits a root form with the values set so far, as `FormTester.submit()` does.
+    /// For a nested form, use [#submit(String)] or [#submit(Locator)] with a button targeting it.
     ///
     /// ```java
     /// form.set(locate(TextField.class).withId("customer"), "ACME").submit();
     /// ```
+    ///
+    /// @throws AssertionError if the form is nested or the current inputs conflict
     public void submit() {
         requireCurrent();
+        if (!form.isRootForm()) {
+            throw new AssertionError(prefix(formLocator, form) + "submitting without a button would submit "
+                + "the root form at " + form.getRootForm().getPageRelativePath()
+                + ". Use a button targeting this nested form.");
+        }
+        PendingForms.of(tester).checkSubmit(formLocator, form, form);
         delegate(formLocator, form, formTester::submit);
     }
 
@@ -453,16 +602,20 @@ public final class FormHelper {
     ///
     /// @param button the locator of the button, inside this form
     /// @throws AssertionError also if the component is not an enabled `IFormSubmittingComponent`
-    ///     or an Ajax button has multiple click behaviors
+    ///     targeting this form, an Ajax button has multiple click behaviors or the receiving
+    ///     root form's inputs conflict
     public void submit(Locator<?> button) {
         notNull(button, "button");
         requireCurrent();
         var located = locateUsable(button);
-        if (!(located instanceof IFormSubmittingComponent)) {
+        if (!(located instanceof IFormSubmittingComponent submitter)) {
             throw new AssertionError(prefix(button, located) + "the component does not submit a form");
         }
+        requireTargetForm(button, located, submitter.getForm());
         if (located instanceof AjaxButton || located instanceof AjaxSubmitLink) {
-            requireSingleAjaxBehavior(button, located, "click");
+            requireSingleAjaxBehavior(button, located, "click", PendingForms.Input.CURRENT);
+        } else {
+            PendingForms.of(tester).checkSubmit(button, located, form);
         }
         delegate(button, located, () -> formTester.submit(located));
     }
@@ -514,14 +667,28 @@ public final class FormHelper {
         }
     }
 
+    /// A button or Ajax behavior can target a form other than its parent.
+    private void requireTargetForm(Locator<?> locator, Component component, Form<?> target) {
+        if (target != form) {
+            var actual = target == null ? "no form" : "the form at " + target.getPageRelativePath();
+            throw new AssertionError(prefix(locator, component) + "the component targets " + actual
+                + " instead of the form at " + form.getPageRelativePath());
+        }
+    }
+
     /// WicketTester sends a request per matching behavior. Only the first gets the form input.
-    private static void requireSingleAjaxBehavior(Locator<?> locator, Component component, String event) {
-        int count = requireAjaxBehavior(locator, component, event);
-        if (count > 1) {
-            throw new AssertionError(prefix(locator, component) + "the component has " + count
+    private void requireSingleAjaxBehavior(Locator<?> locator, Component component, String event,
+            PendingForms.Input input) {
+        var behaviors = requireAjaxBehaviors(locator, component, event);
+        if (behaviors.size() > 1) {
+            throw new AssertionError(prefix(locator, component) + "the component has " + behaviors.size()
                 + " Ajax behaviors for the event " + Words.value(event)
                 + ". Only the first would receive the form input.");
         }
+        if (behaviors.getFirst() instanceof AjaxFormSubmitBehavior submit) {
+            requireTargetForm(locator, component, submit.getForm());
+        }
+        PendingForms.of(tester).checkAjax(locator, component, behaviors.getFirst(), input);
     }
 
     /// Fails if the field has a `FormComponentUpdatingBehavior`, which `FormTester.select` would
@@ -536,10 +703,12 @@ public final class FormHelper {
 
     /// The choices of a choice field, and for a radio or check group the components a user picks
     /// them with, its own radios or checks, among all those that `FormTester` counts.
-    private record ChoiceField(List<?> choices, List<Component> options, List<Component> counted) {
+    private record ChoiceField(List<?> choices, List<Component> options, List<Component> counted, String selected) {
 
-        static ChoiceField of(List<?> choices) {
-            return new ChoiceField(choices, null, null);
+        /// As in AbstractChoice rendering, every option sees the same selected value.
+        /// ListMultipleChoice builds it by looking up every selected choice in the list.
+        static ChoiceField of(AbstractChoice<?, ?> field) {
+            return new ChoiceField(field.getChoices(), null, null, field.getValue());
         }
 
         /// The model objects of the group's own options: those whose nearest group of its kind it
@@ -548,7 +717,8 @@ public final class FormHelper {
             var counted = new ArrayList<Component>();
             group.visitChildren(optionType, (option, visit) -> counted.add(option));
             var options = counted.stream().filter(option -> nearestGroup(option, group) == group).toList();
-            return new ChoiceField(options.stream().map(Component::getDefaultModelObject).toList(), options, counted);
+            return new ChoiceField(options.stream().map(Component::getDefaultModelObject).toList(),
+                options, counted, null);
         }
 
         /// The nearest ancestor of the option that is a group of the same kind as the given one.
@@ -565,7 +735,7 @@ public final class FormHelper {
         /// The index `FormTester` takes for the choice, once it is available to the user.
         int formTesterIndex(Locator<?> field, Component located, int index) {
             if (located instanceof AbstractChoice<?, ?> choice) {
-                requireEnabledChoice(field, choice, choices.get(index), index);
+                DisabledCheck.INSTANCE.requireEnabled(field, choice, choices.get(index), index, selected);
                 return index;
             }
             var option = options.get(index);
@@ -578,16 +748,29 @@ public final class FormHelper {
             }
             return counted.indexOf(option);
         }
+    }
 
-        /// Wicket exposes option availability only through this protected hook. Call the
-        /// override with the same arguments AbstractChoice uses while rendering the option.
-        private static void requireEnabledChoice(Locator<?> locator, AbstractChoice<?, ?> field,
-                Object choice, int index) {
+    /// Resolve Wicket's protected hook once. If module access prevents lookup, report the
+    /// cause on the affected choice without breaking unrelated fields or group selections.
+    private record DisabledCheck(MethodHandle isDisabled, ReflectiveOperationException lookupFailure) {
+        static final DisabledCheck INSTANCE = lookup();
+
+        private static DisabledCheck lookup() {
             try {
                 var lookup = MethodHandles.privateLookupIn(AbstractChoice.class, MethodHandles.lookup());
                 var signature = MethodType.methodType(boolean.class, Object.class, int.class, String.class);
-                var isDisabled = lookup.findVirtual(AbstractChoice.class, "isDisabled", signature);
-                if ((boolean) isDisabled.invokeExact(field, choice, index, field.getValue())) {
+                return new DisabledCheck(lookup.findVirtual(AbstractChoice.class, "isDisabled", signature), null);
+            } catch (ReflectiveOperationException failure) {
+                return new DisabledCheck(null, failure);
+            }
+        }
+
+        void requireEnabled(Locator<?> locator, AbstractChoice<?, ?> field, Object choice, int index, String selected) {
+            try {
+                if (lookupFailure != null) {
+                    throw lookupFailure;
+                }
+                if ((boolean) isDisabled.invokeExact(field, choice, index, selected)) {
                     throw new AssertionError(prefix(locator, field) + "the choice " + Words.value(choice)
                         + " is disabled");
                 }
@@ -605,16 +788,16 @@ public final class FormHelper {
     /// as a browser sends it: `selectMultiple` would send an empty value, which the group rejects.
     private void selectAll(Locator<?> field, Component located, int[] indexes) {
         if (located instanceof CheckGroup<?> && indexes.length == 0) {
-            delegate(field, located, () -> formTester.setValue(located, null));
+            writeInput(field, located, () -> formTester.setValue(located, null));
         } else {
-            delegate(field, located, () -> formTester.selectMultiple(formRelativePath(located), indexes, true));
+            writeInput(field, located, () -> formTester.selectMultiple(formRelativePath(located), indexes, true));
         }
     }
 
     /// The choices of a field that `choose` works on.
     private static ChoiceField singleChoiceField(Locator<?> field, Component located) {
         if (located instanceof AbstractChoice<?, ?> choice) {
-            return ChoiceField.of(choice.getChoices());
+            return ChoiceField.of(choice);
         }
         if (located instanceof RadioGroup<?> group) {
             return ChoiceField.ofGroup(group, Radio.class);
@@ -626,7 +809,7 @@ public final class FormHelper {
     /// The choices of a field that `chooseMultiple` works on.
     private static ChoiceField multipleChoiceField(Locator<?> field, Component located) {
         if (located instanceof ListMultipleChoice<?> choice) {
-            return ChoiceField.of(choice.getChoices());
+            return ChoiceField.of(choice);
         }
         if (located instanceof CheckGroup<?> group) {
             return ChoiceField.ofGroup(group, Check.class);

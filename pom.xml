@@ -4,7 +4,7 @@
 	<modelVersion>4.0.0</modelVersion>
 	<groupId>dev.jbaby</groupId>
 	<artifactId>wicket-testkit</artifactId>
-	<version>0.3.1-SNAPSHOT</version>
+	<version>0.4.0</version>
 	<packaging>jar</packaging>
 	<name>wicket-testkit</name>
 	<description>Test helpers that locate Apache Wicket components by type, wicket:id, model object and position instead of string paths</description>
@@ -98,14 +98,15 @@
 			<scope>provided</scope>
 		</dependency>
 
-		<!-- Test Dependencies -->
-		<!-- Supplied by the servlet container in a real application; WicketTester needs it at runtime -->
+		<!-- Needed to compile calls to WicketTester's MockHttpServletRequest. -->
 		<dependency>
 			<groupId>jakarta.servlet</groupId>
 			<artifactId>jakarta.servlet-api</artifactId>
 			<version>${jakarta.servlet-api.version}</version>
-			<scope>test</scope>
+			<scope>provided</scope>
 		</dependency>
+
+		<!-- Test Dependencies -->
 		<dependency>
 			<groupId>org.junit.jupiter</groupId>
 			<artifactId>junit-jupiter</artifactId>

@@ -2,7 +2,8 @@ name: Release
 
 # Push a tag like v0.1.0 whose version matches the pom. Needs the secrets MAVEN_CENTRAL_USERNAME /
 # MAVEN_CENTRAL_PASSWORD (Central Portal user token) and MAVEN_GPG_KEY / MAVEN_GPG_PASSPHRASE.
-# The deployment waits for a manual "Publish" on central.sonatype.com.
+# Publish the deployment on central.sonatype.com, then publish the GitHub draft once
+# the artifact is available from Maven Central.
 on:
   push:
     tags: ['v*']
@@ -35,7 +36,7 @@ jobs:
             exit 1
           fi
 
-      - name: Publish to Maven Central
+      - name: Upload to Maven Central for manual publication
         run: ./mvnw -B -ntp -P release deploy -Dgpg.signer=bc
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
@@ -43,7 +44,14 @@ jobs:
           MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
 
-      - name: Create GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
+      - name: Draft GitHub release
+        run: |
+          notes_file="docs/releases/$GITHUB_REF_NAME.md"
+          notes=(--generate-notes)
+          if [ -f "$notes_file" ]; then
+            notes=(--notes-file "$notes_file")
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "$GITHUB_REF_NAME" "${notes[@]}"
+          echo 'Publish the deployment in the [Central Portal](https://central.sonatype.com/). Once the artifact is available from Maven Central, publish the GitHub release draft.' >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ github.token }}
