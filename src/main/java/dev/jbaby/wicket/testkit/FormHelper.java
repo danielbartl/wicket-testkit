@@ -6,7 +6,6 @@ import static dev.jbaby.wicket.testkit.WicketTestkit.prefix;
 import static dev.jbaby.wicket.testkit.WicketTestkit.requireAjaxBehaviors;
 import static dev.jbaby.wicket.testkit.WicketTestkit.requireVisible;
 import static dev.jbaby.wicket.testkit.locator.Locator.locate;
-
 import static java.util.stream.Collectors.joining;
 
 import dev.jbaby.wicket.testkit.locator.Locator;
@@ -14,6 +13,9 @@ import dev.jbaby.wicket.testkit.locator.Words;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.net.URLConnection;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -37,8 +39,11 @@ import org.apache.wicket.markup.html.form.IFormSubmittingComponent;
 import org.apache.wicket.markup.html.form.ListMultipleChoice;
 import org.apache.wicket.markup.html.form.Radio;
 import org.apache.wicket.markup.html.form.RadioGroup;
+import org.apache.wicket.markup.html.form.upload.FileUploadField;
+import org.apache.wicket.markup.html.form.upload.MultiFileUploadField;
 import org.apache.wicket.util.tester.FormTester;
 import org.apache.wicket.util.tester.WicketTester;
+import org.apache.wicket.util.visit.IVisit;
 
 /// Fills in and submits one form through a `FormTester`, with fields and buttons found by
 /// locators inside that form. [WicketTestkit#form(Locator)] creates it.
@@ -135,6 +140,171 @@ public final class FormHelper {
         notNull(value, "value");
         return set(byId(locate(FormComponent.class), field, "field"), value);
     }
+
+    /// Attaches files to the file upload field that is, or is inside, the located component, as
+    /// `FormTester.setFile` does with each of them, in order. Files attached before stay attached.
+    /// Each goes with the content type a browser would choose by its name, as the JDK's file name
+    /// map (`URLConnection.getFileNameMap`) gives it, or `application/octet-stream`.
+    ///
+    /// ```java
+    /// form.attach(byLabel("Images"), Path.of("sink.png"), Path.of("floor.jpg"));
+    /// ```
+    ///
+    /// A component library's field usually wraps its `FileUploadField` in a panel. The field
+    /// or the panel will do: the helper finds the one `FileUploadField` or `MultiFileUploadField`
+    /// in it, so the test needs neither the input's `wicket:id` nor Wicket's own `File` type.
+    ///
+    /// @param field the locator of the field, or of a component that contains it, inside this form
+    /// @param files the files to attach, at least one
+    /// @return this helper
+    /// @throws AssertionError if the component holds no file upload field or several, or the field
+    ///     is not visible or not enabled in hierarchy
+    /// @throws IllegalArgumentException if no files are given, or one isn't an existing regular
+    ///     file; then nothing is attached
+    public FormHelper attach(Locator<?> field, Path... files) {
+        notNull(field, "field");
+        var attached = existing(files);
+        requireCurrent();
+        attachFiles(field, attached, null);
+        return this;
+    }
+
+    /// Attaches a file with the given content type, as [#attach(Locator, Path...)] does.
+    ///
+    /// ```java
+    /// form.attach(byLabel("Invoice"), Path.of("invoice"), "application/pdf");
+    /// ```
+    ///
+    /// @param field the locator of the field, or of a component that contains it, inside this form
+    /// @param file the file to attach
+    /// @param contentType the content type to send it with
+    /// @return this helper
+    /// @throws AssertionError as [#attach(Locator, Path...)]
+    /// @throws IllegalArgumentException if the file isn't an existing regular file, or the content
+    ///     type is blank
+    public FormHelper attach(Locator<?> field, Path file, String contentType) {
+        notNull(field, "field");
+        notNull(file, "file");
+        var type = contentType(contentType);
+        var attached = existing(file);
+        requireCurrent();
+        attachFiles(field, attached, type);
+        return this;
+    }
+
+    /// Attaches files to the file upload field that is, or is inside, the component with a
+    /// `wicket:id`, as [#attach(Locator, Path...)] does with `locate(Component.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.attach("images", Path.of("sink.png"));
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the field, or of a component that contains it, inside this form
+    /// @param files the files to attach, at least one
+    /// @return this helper
+    /// @throws AssertionError if no component or several have the id, or as [#attach(Locator, Path...)]
+    /// @throws IllegalArgumentException as [#attach(Locator, Path...)]
+    public FormHelper attach(String field, Path... files) {
+        notNull(field, "field");
+        existing(files);
+        return attach(byId(locate(Component.class), field, "field"), files);
+    }
+
+    /// Attaches a file with the given content type to the file upload field that is, or is inside,
+    /// the component with a `wicket:id`, as [#attach(Locator, Path, String)] does with
+    /// `locate(Component.class).withId(field)`.
+    ///
+    /// ```java
+    /// form.attach("invoice", Path.of("invoice"), "application/pdf");
+    /// ```
+    ///
+    /// @param field the `wicket:id` of the field, or of a component that contains it, inside this form
+    /// @param file the file to attach
+    /// @param contentType the content type to send it with
+    /// @return this helper
+    /// @throws AssertionError if no component or several have the id, or as [#attach(Locator, Path...)]
+    /// @throws IllegalArgumentException as [#attach(Locator, Path, String)]
+    public FormHelper attach(String field, Path file, String contentType) {
+        notNull(field, "field");
+        notNull(file, "file");
+        contentType(contentType);
+        return attach(byId(locate(Component.class), field, "field"), file, contentType);
+    }
+
+    /// The files, each an existing regular file, checked before any is attached.
+    private static List<Path> existing(Path... files) {
+        notNull(files, "files");
+        if (files.length == 0) {
+            throw new IllegalArgumentException("attach needs at least one file");
+        }
+        for (var file : files) {
+            notNull(file, "files");
+            if (!Files.isRegularFile(file)) {
+                throw new IllegalArgumentException("Can't attach " + file + ": it isn't an existing regular file");
+            }
+        }
+        return List.of(files);
+    }
+
+    private static String contentType(String contentType) {
+        notNull(contentType, "contentType");
+        if (contentType.isBlank()) {
+            throw new IllegalArgumentException("The content type is blank: \"" + contentType + "\"");
+        }
+        return contentType;
+    }
+
+    /// Adds the files to the file upload field the locator leads to, with the content type, or
+    /// with the one each file's name stands for.
+    private void attachFiles(Locator<?> locator, List<Path> files, String contentType) {
+        var located = locateUsable(locator);
+        var field = uploadField(locator, located);
+        for (var file : files) {
+            var type = contentType != null ? contentType : contentTypeOf(file);
+            var upload = new org.apache.wicket.util.file.File(file.toFile());
+            writeInput(locator, field, () -> formTester.setFile(formRelativePath(field), upload, type));
+        }
+    }
+
+    /// The one file upload field that is the located component or below it, visible and enabled.
+    private static FormComponent<?> uploadField(Locator<?> locator, Component located) {
+        var fields = new ArrayList<FormComponent<?>>();
+        if (isUploadField(located)) {
+            fields.add((FormComponent<?>) located);
+        } else if (located instanceof MarkupContainer container) {
+            container.visitChildren(FormComponent.class, (FormComponent<?> component, IVisit<Void> visit) -> {
+                if (isUploadField(component)) {
+                    fields.add(component);
+                    visit.dontGoDeeper();
+                }
+            });
+        }
+        if (fields.isEmpty()) {
+            throw new AssertionError(prefix(locator, located) + "the component has no file upload field; attach works"
+                + " on a FileUploadField or a MultiFileUploadField, or a component that contains one");
+        }
+        if (fields.size() > 1) {
+            throw new AssertionError(prefix(locator, located) + "the component contains " + fields.size()
+                + " file upload fields: " + fields.stream().map(Component::getPageRelativePath).collect(joining(", ")));
+        }
+        var field = fields.get(0);
+        if (!field.isVisibleInHierarchy() || !field.isEnabledInHierarchy()) {
+            throw new AssertionError(prefix(locator, located) + "the file upload field (at " + field.getPageRelativePath()
+                + ") is not " + (field.isVisibleInHierarchy() ? "enabled" : "visible") + " in hierarchy");
+        }
+        return field;
+    }
+
+    private static boolean isUploadField(Component component) {
+        return component instanceof FileUploadField || component instanceof MultiFileUploadField;
+    }
+
+    /// The content type a browser would send a file with, chosen by its name.
+    private static String contentTypeOf(Path file) {
+        var type = URLConnection.getFileNameMap().getContentTypeFor(file.getFileName().toString());
+        return type != null ? type : "application/octet-stream";
+    }
+
 
     /// Selects a choice of a choice field: of a `DropDownChoice`, a `RadioChoice` or any other
     /// `AbstractChoice`, the first of its choices that equals the given one; of a `RadioGroup`,
@@ -636,10 +806,10 @@ public final class FormHelper {
     }
 
     /// Returns the `FormTester` behind this helper, with the values set so far, for what the
-    /// helper doesn't offer, such as files.
+    /// helper doesn't offer, such as selecting a choice by its index.
     ///
     /// ```java
-    /// kit.form(locate(Form.class).withId("upload")).formTester().setFile("file", file, "text/plain");
+    /// kit.form(locate(Form.class).withId("order")).formTester().select("country", 2);
     /// ```
     ///
     /// @return the form tester

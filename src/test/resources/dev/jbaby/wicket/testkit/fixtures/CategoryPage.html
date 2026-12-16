@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html xmlns:wicket="http://wicket.apache.org">
+<head><title>Hidden title</title><style>p::after { content: "Hidden style"; }</style></head>
+<body>
+<h1>Category</h1>
+<select><option>Plumbing (inactive)</option><option>Electrical</option></select>
+<p>Cha<b>rac</b>ters &amp; references: O&#039;Brien&nbsp;&amp;&#x20;Sons</p>
+<table><tr><td>Left</td><td>Right</td></tr></table>
+<script>document.title = "Hidden script";</script>
+<!-- Hidden comment -->
+<template><p>Hidden template</p></template>
+<p wicket:id="customer"></p>
+<p>Wick<wicket:container wicket:id="suffix"></wicket:container></p>
+<a wicket:id="refresh">Refresh</a>
+<p>Every order ships within two working days. Orders placed on a weekend ship on the next Monday.
+We pack fragile goods in recycled paper, and we never add plastic fillers to a parcel of yours.</p>
+</body>
+</html>

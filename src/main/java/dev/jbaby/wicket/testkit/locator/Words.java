@@ -21,9 +21,22 @@ public final class Words {
 
     /// Require a tag name immediately after the opening bracket. Quoted attribute
     /// values and comments can contain a closing bracket.
-    private static final Pattern MARKUP = Pattern.compile(
-        "(?s:<!--.*?-->)|</?[A-Za-z][\\w:.-]*"
-        + "(?:\\s+" + ATTRIBUTE_NAME + "(?:\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>]+))?)*+\\s*/?>");
+    private static final String TAG_REST =
+        "(?:\\s+" + ATTRIBUTE_NAME + "(?:\\s*=\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s\"'=<>]+))?)*+\\s*/?>";
+    private static final Pattern MARKUP = Pattern.compile("(?s:<!--.*?-->)|</?[A-Za-z][\\w:.-]*" + TAG_REST);
+
+    /// What a page's reader never sees: comments, and the elements whose content isn't shown.
+    private static final Pattern UNSHOWN = Pattern.compile(
+        "<!--.*?-->|<(head|script|style|template)\\b[^>]*>.*?</\\1\\s*>",
+        Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+
+    /// The tags that separate words: all but those of phrasing elements, which a browser shows
+    /// inline, and of Wicket's own elements, which a browser doesn't know and shows inline too.
+    /// Doctypes and processing instructions as well.
+    private static final Pattern SEPARATING = Pattern.compile(
+        "</?(?!(?i:a|abbr|b|bdi|bdo|cite|code|data|dfn|em|i|kbd|label|mark|q|s|samp|small|span|strong|sub|sup"
+        + "|time|u|var|wbr)(?![\\w:.-])|wicket:)[A-Za-z][\\w:.-]*" + TAG_REST + "|<![A-Za-z][^>]*>|<\\?.*?\\?>",
+        Pattern.DOTALL);
 
     private static final Pattern NUMERIC_REFERENCE = Pattern.compile("&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));");
 
@@ -89,6 +102,17 @@ public final class Words {
     /// @return the normalized text
     public static String normalized(String text) {
         return WHITESPACE.matcher(text).replaceAll(" ").strip();
+    }
+
+    /// The text of a page as a reader sees it: without comments, without the `head`, `script`,
+    /// `style` and `template` elements, with the tags of inline elements left out and every other
+    /// tag as a space, character entities decoded and whitespace as in [#normalized].
+    ///
+    /// @param document the page's markup
+    /// @return the text, such as `Category Plumbing (inactive)`
+    public static String pageText(String document) {
+        var shown = UNSHOWN.matcher(document).replaceAll(" ");
+        return normalized(textOf(SEPARATING.matcher(shown).replaceAll(" ")));
     }
 
     /// The text of markup without tags or comments, with character entities decoded.

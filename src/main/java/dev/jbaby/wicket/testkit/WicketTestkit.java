@@ -8,10 +8,12 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.apache.wicket.Component;
 import org.apache.wicket.MarkupContainer;
@@ -82,6 +84,33 @@ public final class WicketTestkit {
     /// @return a testkit for that tester
     public static WicketTestkit of(WicketTester tester) {
         return new WicketTestkit(notNull(tester, "tester"));
+    }
+
+    /// Makes every request the tester sends from now on look like one from the application's own
+    /// pages: it carries the Fetch Metadata header `sec-fetch-site: same-origin`, as a browser's
+    /// does. An application that installs Wicket's `ResourceIsolationRequestCycleListener`
+    /// otherwise refuses every click, submit and Ajax request of the tester with 403.
+    ///
+    /// ```java
+    /// WicketTestkit kit = WicketTestkit.of(tester).sameOrigin();
+    /// ```
+    ///
+    /// The setting belongs to the tester: it holds for page starts, redirects and the tester's
+    /// own methods too, through every wrapper of the tester, until the tester is discarded. There
+    /// is no way to turn it off. A request that carries a `sec-fetch-site` header already keeps
+    /// it, so a test can still send a cross-site request:
+    ///
+    /// ```java
+    /// tester.getRequest().setHeader("sec-fetch-site", "cross-site");
+    /// ```
+    ///
+    /// Write the header's name in lower case: the tester's mock request, unlike a servlet
+    /// container, matches header names case-sensitively, and Wicket asks for it in lower case.
+    ///
+    /// @return this testkit
+    public WicketTestkit sameOrigin() {
+        SameOriginRequests.install(tester);
+        return this;
     }
 
     /// Clicks a link, through Ajax if it is an Ajax link, as `WicketTester.clickLink` does.
@@ -471,6 +500,79 @@ public final class WicketTestkit {
         delegate(component, located, () -> tester.assertComponentOnAjaxResponse(located));
     }
 
+    /// Asserts the status of the last response, the response to the last request the tester
+    /// handled, after the redirects it followed.
+    ///
+    /// WicketTester throws a page's exceptions by default, so a page that fails never gets a
+    /// status. To see the status the application's exception mapper answers with, as a browser
+    /// would, turn that off first:
+    ///
+    /// ```java
+    /// tester.setExposeExceptions(false);
+    /// tester.startPage(OrderPage.class, new PageParameters().set("id", 9999));
+    /// kit.assertStatus(404);
+    /// ```
+    ///
+    /// @param expected the HTTP status, such as 200 or 404
+    /// @throws AssertionFailedError if the last response has another status, with both as its
+    ///     expected and actual values
+    /// @throws AssertionError if the tester has not handled a request yet
+    public void assertStatus(int expected) {
+        var response = tester.getLastResponse();
+        if (response == null) {
+            throw new AssertionError("The tester has not handled a request yet.");
+        }
+        var actual = response.getStatus();
+        if (actual != expected) {
+            throw new AssertionFailedError(
+                "Expected status " + expected + " for the last response, but it was " + actual + ".", expected, actual);
+        }
+    }
+
+    /// Asserts that the last response shows a text, as a reader sees it: without tags, scripts,
+    /// styles and comments, with character references decoded and every run of whitespace as one
+    /// space. The text is compared literally, not as a regular expression, case included.
+    ///
+    /// ```java
+    /// kit.assertText("Plumbing (inactive)");
+    /// ```
+    ///
+    /// Unlike `WicketTester.assertContains`, this finds `Plumbing (inactive)` and `Tom & Jerry` as
+    /// the page shows them, whatever the markup around them.
+    ///
+    /// @param text the text, its whitespace compared as one space
+    /// @throws AssertionError if the page doesn't show it, with the page's text from where the
+    ///     text's first words are; or if the last response is an Ajax response
+    /// @throws IllegalArgumentException if the text is blank
+    public void assertText(String text) {
+        var expected = searched(text);
+        var page = pageText();
+        if (!page.contains(expected)) {
+            throw new AssertionError("Expected the page to show \"" + expected + "\", but it doesn't; its text: \""
+                + excerpt(page, whereLeadingWords(page, expected)) + "\"");
+        }
+    }
+
+    /// Asserts that the last response doesn't show a text, read as [#assertText] reads it.
+    ///
+    /// ```java
+    /// kit.assertNoText("Gardening");
+    /// ```
+    ///
+    /// @param text the text, its whitespace compared as one space
+    /// @throws AssertionError if the page shows it, with the page's text from where it is; or if
+    ///     the last response is an Ajax response
+    /// @throws IllegalArgumentException if the text is blank
+    public void assertNoText(String text) {
+        var unexpected = searched(text);
+        var page = pageText();
+        var at = page.indexOf(unexpected);
+        if (at >= 0) {
+            throw new AssertionError(
+                "Expected the page not to show \"" + unexpected + "\", but it does: \"" + excerpt(page, at) + "\"");
+        }
+    }
+
     /// Asserts how many components a locator matches on the last rendered page.
     ///
     /// ```java
@@ -567,6 +669,34 @@ public final class WicketTestkit {
         return notNull(locator, "locator").all(page());
     }
 
+    /// Returns the text each match shows, in the order of the page: its model object as its
+    /// converter writes it, without escaping, and with whitespace as a browser shows it, as
+    /// `assertRows` reads cells. Hidden matches show nothing and are left out.
+    ///
+    /// ```java
+    /// assertThat(kit.texts(locate(Label.class).withId("customer"))).contains("Globex");
+    /// ```
+    ///
+    /// The order is the component tree's, except that the items of a `ListView` that reuses its
+    /// items come in index order, as Wicket renders them. `all` keeps the tree's order.
+    ///
+    /// @param locator the locator
+    /// @return the texts of the visible matches, empty if none match
+    /// @throws AssertionError if a match's model object can't be read or converted to text
+    public List<String> texts(Locator<?> locator) {
+        notNull(locator, "locator");
+        var root = page();
+        var matches = Collections.newSetFromMap(new IdentityHashMap<Component, Boolean>());
+        matches.addAll(locator.all(root));
+        var texts = new ArrayList<String>();
+        inPageOrder(root, component -> {
+            if (matches.contains(component) && component.isVisibleInHierarchy()) {
+                texts.add(shownText(locator, component));
+            }
+        });
+        return texts;
+    }
+
     /// Checks for a match on the last rendered page, stopping at the first one.
     ///
     /// ```java
@@ -594,19 +724,80 @@ public final class WicketTestkit {
         return locate(notNull(locator, "locator")).getPageRelativePath();
     }
 
-    /// ListView renders by index. With item reuse, a newly added lower index can come
-    /// after a higher one in the component tree. Wicket's sorted iterator works on a copy.
-    private static Iterable<Component> orderedRows(AbstractRepeater repeater) {
-        if (repeater instanceof ListView<?> list && list.getReuseItems()) {
+    /// A container's children in the order Wicket renders them. ListView renders by index. With
+    /// item reuse, a newly added lower index can come after a higher one in the component tree.
+    /// Wicket's sorted iterator works on a copy.
+    private static Iterable<Component> inRenderOrder(MarkupContainer container) {
+        if (container instanceof ListView<?> list && list.getReuseItems()) {
             return () -> list.iterator(Comparator.comparingInt(row -> ((ListItem<?>) row).getIndex()));
         }
-        return repeater;
+        return container;
+    }
+
+    /// Visits the component and its descendants in the order Wicket renders them.
+    private static void inPageOrder(Component component, Consumer<Component> visit) {
+        visit.accept(component);
+        if (component instanceof MarkupContainer container) {
+            for (var child : inRenderOrder(container)) {
+                inPageOrder(child, visit);
+            }
+        }
+    }
+
+    /// The text to look for, its whitespace as one space.
+    private static String searched(String text) {
+        var searched = Words.normalized(notNull(text, "text"));
+        if (searched.isEmpty()) {
+            throw new IllegalArgumentException("The text is blank, and every page shows a blank text");
+        }
+        return searched;
+    }
+
+    /// The text of the last response as a reader sees it.
+    private String pageText() {
+        if (tester.getLastResponse() == null) {
+            throw new AssertionError("The tester has not handled a request yet.");
+        }
+        var request = tester.getLastRequest();
+        if (request != null && request.getHeader("Wicket-Ajax") != null) {
+            throw new AssertionError("The last response is an Ajax response, which shows no page; assert on its"
+                + " components with assertOnAjaxResponse, or render the page again.");
+        }
+        return Words.pageText(tester.getLastResponseAsString());
+    }
+
+    /// Where the longest run of the text's leading words is on the page, or its start.
+    private static int whereLeadingWords(String page, String text) {
+        var words = text.split(" ");
+        for (var count = words.length; count > 0; count--) {
+            var at = page.indexOf(String.join(" ", Arrays.copyOf(words, count)));
+            if (at >= 0) {
+                return at;
+            }
+        }
+        return 0;
+    }
+
+    /// At most 200 characters of the page text, from 60 before the place.
+    private static String excerpt(String page, int at) {
+        var start = Math.max(0, at - 60);
+        var end = Math.min(page.length(), start + 200);
+        return (start > 0 ? "…" : "") + page.substring(start, end) + (end < page.length() ? "…" : "");
+    }
+
+    /// The shown text of a match of `texts`.
+    private static String shownText(Locator<?> locator, Component component) {
+        try {
+            return Words.normalized(text(component));
+        } catch (RuntimeException e) {
+            throw new AssertionError(prefix(locator, component) + "the component's model object cannot be read", e);
+        }
     }
 
     /// The visible rows, with the cell texts of their components with the ids.
     private static Table rowsOf(Locator<?> repeater, AbstractRepeater located, List<String> ids) {
         var rows = new ArrayList<List<String>>();
-        for (var row : orderedRows(located)) {
+        for (var row : inRenderOrder(located)) {
             if (row.isVisibleInHierarchy()) {
                 var where = prefix(repeater, located) + "row " + (rows.size() + 1) + " (at " + row.getPageRelativePath()
                     + ") has ";

@@ -11,6 +11,7 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 import dev.jbaby.wicket.testkit.fixtures.CounterPanel;
 import dev.jbaby.wicket.testkit.fixtures.Order;
 import dev.jbaby.wicket.testkit.fixtures.OrderPage;
+import dev.jbaby.wicket.testkit.fixtures.OrderTablePage;
 import dev.jbaby.wicket.testkit.fixtures.OrdersPage;
 import dev.jbaby.wicket.testkit.locator.Locator;
 import java.io.Serializable;
@@ -24,6 +25,7 @@ import org.apache.wicket.markup.html.WebMarkupContainer;
 import org.apache.wicket.markup.html.basic.Label;
 import org.apache.wicket.markup.html.form.Form;
 import org.apache.wicket.markup.html.link.Link;
+import org.apache.wicket.markup.html.list.ListView;
 import org.apache.wicket.markup.html.panel.FeedbackPanel;
 import org.apache.wicket.util.tester.WicketTester;
 import org.junit.jupiter.api.AfterEach;
@@ -209,6 +211,9 @@ class WicketTestkitTests {
                 call("pathOf(null)", kit -> kit.pathOf(null), "locator"),
                 call("all(null)", kit -> kit.all(null), "locator"),
                 call("exists(null)", kit -> kit.exists(null), "locator"),
+                call("texts(null)", kit -> kit.texts(null), "locator"),
+                call("assertText(null)", kit -> kit.assertText(null), "text"),
+                call("assertNoText(null)", kit -> kit.assertNoText(null), "text"),
                 call("assertError(null)", kit -> kit.assertError((Serializable[]) null), "expectedMessages"),
                 call("assertFeedback(level, null)", kit -> kit.assertFeedback(INFO, (Serializable) null),
                     "expectedMessages"),
@@ -841,6 +846,89 @@ class WicketTestkitTests {
 
             // then
             assertThat(found).isFalse();
+        }
+
+        @Test
+        @DisplayName("R8.5 texts returns what the matches show, through their converters and without escaping")
+        void givenAListOfOrders_whenAskingForTheTextsOfTheirNumbersAndCustomers_thenTheyReadAsShown() {
+            // given
+            tester.startPage(OrderTablePage.class);
+            var orders = locate(ListView.class).withId("orders");
+            var some = locate(ListView.class).withId("some");
+
+            // when
+            var numbers = kit.texts(locate(Label.class).withId("number").inside(orders));
+            var customers = kit.texts(locate(Label.class).withId("customer").inside(some));
+
+            // then
+            assertThat(numbers).containsExactly("41", "42", "44");
+            assertThat(customers).containsExactly("ACME", "O'Brien & Sons");
+        }
+
+        @Test
+        @DisplayName("R8.5 texts leaves out hidden matches and shows whitespace as a browser does")
+        void givenLabelsHiddenInSomeRowsAndARemarkWithLineBreaks_whenAskingForTheirTexts_thenOnlyShownTextIsReturned() {
+            // given
+            tester.startPage(OrderTablePage.class);
+            var orders = locate(ListView.class).withId("orders");
+
+            // when
+            var vips = kit.texts(locate(Label.class).withId("vip").inside(orders));
+            var remarks = kit.texts(locate(Label.class).withId("remark").inside(orders));
+
+            // then
+            assertThat(vips).containsExactly("VIP");
+            assertThat(remarks).containsExactly("Call first", "", "");
+        }
+
+        @Test
+        @DisplayName("R8.5 texts returns an empty list when nothing matches")
+        void givenAPageWithoutShipLinks_whenAskingForTheirTexts_thenTheListIsEmpty() {
+            // given
+            tester.startPage(OrderTablePage.class);
+
+            // when
+            var texts = kit.texts(locate(Label.class).withId("ship"));
+
+            // then
+            assertThat(texts).isEmpty();
+        }
+
+        @Test
+        @DisplayName("R8.5 texts follows the order of the page for a ListView that reuses its items")
+        void givenReusedRowsAfterMovingBackOneItem_whenAskingForTheNumbers_thenTheyComeInIndexOrder() {
+            // given
+            var page = new OrderTablePage();
+            var list = (ListView<?>) page.get("orders");
+            list.setReuseItems(true).setViewSize(2).setStartIndex(1);
+            tester.startPage(page);
+            list.setStartIndex(0);
+            tester.startPage(page);
+
+            // when
+            var numbers = kit.texts(locate(Label.class).withId("number"));
+
+            // then
+            assertThat(numbers).containsExactly("41", "42");
+            assertThat(kit.all(locate(Label.class).withId("number"))).extracting(Label::getDefaultModelObjectAsString)
+                .containsExactly("42", "41");
+        }
+
+        @Test
+        @DisplayName("R8.6 a match whose model object cannot be read fails with a message that says so")
+        void givenAContainerWhoseModelThrows_whenAskingForItsTexts_thenTheFailureNamesTheMatch() {
+            // given
+            tester.startPage(OrderTablePage.class);
+            var boxes = locate(WebMarkupContainer.class).withId("box");
+
+            // when
+            var failure = catchThrowable(() -> kit.texts(boxes));
+
+            // then
+            assertThat(failure)
+                .isExactlyInstanceOf(AssertionError.class)
+                .hasMessage("a WebMarkupContainer with id \"box\" (at some:0:box): the component's model object cannot be read")
+                .hasRootCauseInstanceOf(IllegalStateException.class);
         }
 
         @Test

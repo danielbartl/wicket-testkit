@@ -7,6 +7,8 @@
 /// against the last rendered page to exactly one component, then passes that component, or its
 /// path, to the WicketTester or FormTester method its requirement names. The testkit never
 /// re-implements what those methods do. Locators come from `dev.jbaby.wicket.testkit.locator`.
+/// `sameOrigin` sets up the requests the tester sends, and `assertStatus`, `assertText` and
+/// `assertNoText` assert about the last response as a whole, without a locator.
 ///
 /// ```java
 /// WicketTestkit kit = WicketTestkit.of(tester);
@@ -21,7 +23,7 @@
 /// - `fill-in-form`: set field values, choose choices, check check boxes, fire Ajax events with
 ///   them and submit a form (`WicketTestkit.form`, `FormHelper.set`, `FormHelper.choose`,
 ///   `FormHelper.chooseMultiple`, `FormHelper.check`, `FormHelper.uncheck`, `FormHelper.ajax`,
-///   `FormHelper.setAndAjax`, `FormHelper.chooseAndAjax`, `FormHelper.submit`, and
+///   `FormHelper.setAndAjax`, `FormHelper.chooseAndAjax`, `FormHelper.attach`, `FormHelper.submit`, and
 ///   `FormHelper.formTester` for anything else),
 ///   finding the form and its components by locator or by `wicket:id`
 /// - `assert`: assert about one component (`WicketTestkit.assertLabel`, `assertVisible`,
@@ -33,12 +35,29 @@
 /// - `assert-rows`: compare a repeater's rows with an example table (`WicketTestkit.assertRows`)
 /// - `get-path`: the page-relative path, for any WicketTester method the testkit doesn't wrap
 ///   (`WicketTestkit.pathOf`)
-/// - `get-component`: one match, all matches or whether any component matches
-///   (`WicketTestkit.one`, `WicketTestkit.all`, `WicketTestkit.exists`)
+/// - `get-component`: one match, all matches, whether any component matches, or the texts the
+///   matches show (`WicketTestkit.one`, `WicketTestkit.all`, `WicketTestkit.exists`,
+///   `WicketTestkit.texts`)
+/// - `assert-response`: assert about the last response (`WicketTestkit.assertStatus`,
+///   `assertText`, `assertNoText`)
+/// - `same-origin`: make every request the tester sends look like one from the application's
+///   own pages (`WicketTestkit.sameOrigin`)
 ///
 /// ## Terms
 /// - **located component**: the one component that a locator matches in the last rendered
 ///   page, or for the form helper's methods, inside the form.
+/// - **last response**: the response to the last request the tester handled, after the
+///   redirects it followed, as `WicketTester.getLastResponse` returns it.
+/// - **page text**: the text of the last response as a reader sees it: its markup without
+///   comments and without the `head`, `script`, `style` and `template` elements and their
+///   content. The tags of the phrasing elements `a`, `abbr`, `b`, `bdi`, `bdo`, `cite`, `code`,
+///   `data`, `dfn`, `em`, `i`, `kbd`, `label`, `mark`, `q`, `s`, `samp`, `small`, `span`,
+///   `strong`, `sub`, `sup`, `time`, `u`, `var` and `wbr`, and of Wicket's own `wicket:`
+///   elements, leave nothing; every other tag, doctype and processing instruction leaves a space.
+///   Character references are decoded as the locator decodes a label's text, and whitespace is
+///   as in shown text.
+/// - **excerpt**: at most 200 characters of the page text, starting 60 characters before a given
+///   place or at its start, with `…` where it leaves out text before or after.
 /// - **prefix**: `<description> (at <path>): `, made of the locator's description and the
 ///   located component's page-relative path.
 /// - **choice field**: a form component a user picks from: an `AbstractChoice`, such as a
@@ -52,13 +71,17 @@
 /// - **table**: text whose lines, blank ones aside, are rows of cells between `|` characters,
 ///   `| ACME | open |`. The first row, the header, holds `wicket:id`s; every other row the cell
 ///   texts of one row of a repeater. `\|` stands for a `|` inside a cell.
-/// - **cell text**: for a table, a cell's content; for a repeater's row, the model object of the
-///   row's component with the column's `wicket:id`, converted to text by the component's
-///   converter, as Wicket renders it but without escaping markup. Either way without whitespace
-///   at either end, and with every run of whitespace, non-breaking spaces included, as one space,
-///   as a browser shows it.
+/// - **shown text**: a component's model object converted to text by the component's converter,
+///   as Wicket renders it but without escaping markup, and empty for none. Without whitespace at
+///   either end, and with every run of whitespace, non-breaking spaces included, as one space, as
+///   a browser shows it.
+/// - **cell text**: for a table, a cell's content, its whitespace as in shown text; for a
+///   repeater's row, the shown text of the row's component with the column's `wicket:id`.
+/// - **page order**: the order in which Wicket renders components: tree order, except that the
+///   items of a `ListView` that reuses its items come in index order, at any depth.
 /// - **row**, for `assertRows`: a direct child of the located repeater, such as a `ListItem` of
 ///   a `ListView` or a child of a `RepeatingView`.
+/// - **file upload field**: a `FileUploadField` or a `MultiFileUploadField`.
 /// - **level**: a feedback message's level, one of `FeedbackMessage.DEBUG`, `INFO`, `SUCCESS`,
 ///   `WARNING`, `ERROR` and `FATAL`, compared exactly, as `ExactLevelFeedbackMessageFilter`
 ///   does: `ERROR` doesn't include `FATAL`.
@@ -143,7 +166,7 @@
 /// - R4.7 — Where the located button is an `AjaxButton` or an `AjaxSubmitLink`, the form helper
 ///   shall submit the form through Ajax with the values set so far.
 /// - R4.8 — If the located field or button is not enabled in hierarchy, then `set`,
-///   `choose`, `chooseMultiple`, `check`, `uncheck` and `submit` with a button shall throw an
+///   `choose`, `chooseMultiple`, `check`, `uncheck`, `attach` and `submit` with a button shall throw an
 ///   `AssertionError` whose message is the prefix followed by
 ///   `the component is not enabled in hierarchy`.
 ///   _(why: Wicket ignores the input of a disabled field, so the value would be lost without
@@ -205,7 +228,7 @@
 /// | `set`, `choose`, `chooseMultiple`, `setAndAjax`, `chooseAndAjax` | `locate(FormComponent.class).withId(id)` |
 /// | `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
 /// | `submit` | `locate(Component.class).withId(id).matching(c -> c instanceof IFormSubmittingComponent, "submits a form")` |
-/// | the form helper's `ajax` | `locate(Component.class).withId(id)` |
+/// | the form helper's `ajax`, `attach` | `locate(Component.class).withId(id)` |
 ///
 /// The form of the README's example, by `wicket:id`:
 ///
@@ -339,6 +362,41 @@
 ///   If another component owns the name, the edit shall fail with an `AssertionError`
 ///   naming both paths and leave the pending input unchanged.
 ///
+/// - R4.45 — When `attach` is called with files, the form helper shall add each file, in the
+///   given order, to the one file upload field that is the located component or below it, as
+///   `FormTester.setFile` does, keeping the files attached before.
+///   _(why: a component library wraps its file input in a panel, whose inner `wicket:id` a test
+///   shouldn't need to know, and `FormTester` takes Wicket's own `File` type)_
+/// - R4.46 — The form helper shall send each file with the content type given, or else with the
+///   one that `URLConnection.getFileNameMap` gives for the file's name, or else with
+///   `application/octet-stream`.
+///   _(why: a browser, not the application, chooses the type by the file's name; the tester's
+///   mock servlet context knows only a few types)_
+/// - R4.47 — If neither the located component nor any component below it is a file upload field,
+///   or several are, then `attach` shall throw an `AssertionError` whose message is the prefix
+///   followed by
+///   `the component has no file upload field; attach works on a FileUploadField or a MultiFileUploadField, or a component that contains one`
+///   or by `the component contains <n> file upload fields: <paths>`, with their page-relative
+///   paths separated by `, `.
+/// - R4.48 — If the file upload field below the located component is not visible in hierarchy,
+///   or not enabled in hierarchy, then `attach` shall throw an `AssertionError` whose message is
+///   the prefix followed by `the file upload field (at <path>) is not visible in hierarchy` or
+///   `the file upload field (at <path>) is not enabled in hierarchy`.
+///   _(why: Wicket ignores the input of a hidden or disabled field, so the file would be lost
+///   without a word)_
+/// - R4.49 — If `attach` is given no files, a path that isn't an existing regular file, or a blank
+///   content type, then it shall throw an `IllegalArgumentException` that names the path or the
+///   content type, before it attaches any file.
+///
+/// Attaching two photos to a field of a component library, found by its label:
+///
+/// ```java
+/// kit.form("ticket")
+///     .set(byLabel("Title"), "Kitchen sink leaking")
+///     .attach(byLabel("Images"), Path.of("sink.png"), Path.of("floor.jpg"))
+///     .submit("save");
+/// ```
+///
 /// Choosing from a radio group whose radios a `ListView` renders, one per shipping speed:
 ///
 /// ```java
@@ -406,7 +464,7 @@
 ///   shall let it through unchanged.
 ///   _(why: an exception from the application under test is not a failed assertion)_
 /// - R7.3 — If the located component is not visible in hierarchy, then `click`, `ajax`, `form`,
-///   `set`, `choose`, `chooseMultiple`, `check`, `uncheck`, the form helper's `ajax`,
+///   `set`, `choose`, `chooseMultiple`, `check`, `uncheck`, `attach`, the form helper's `ajax`,
 ///   `submit` with a button, `assertRows`, `assertLabel`,
 ///   `assertModelObject`, `assertEnabled`, `assertDisabled`, `assertFeedback` and
 ///   `assertNoFeedback` shall throw an
@@ -435,6 +493,19 @@
 ///   `Locator.all` does, including an empty list for no matches.
 /// - R8.4 — When `exists` is called, the testkit shall return whether anything matches,
 ///   stopping at the first match as `Locator.existsIn` does.
+/// - R8.5 — When `texts` is called, the testkit shall return the shown text of every match that
+///   is visible in hierarchy, in page order, including an empty list for no matches.
+///   _(why: a test can then check that a list shows a name without spelling out the whole table;
+///   a hidden component shows nothing)_
+/// - R8.6 — If reading the model object of a match, or converting it to text, throws, then `texts`
+///   shall throw an `AssertionError` whose message is the prefix of that match followed by
+///   `the component's model object cannot be read`, with that exception as its cause.
+///
+/// The customers a list shows, whatever else it shows:
+///
+/// ```java
+/// assertThat(kit.texts(locate(Label.class).withId("customer"))).contains("Globex");
+/// ```
 ///
 /// A complete message, for a label whose text differs:
 ///
@@ -500,6 +571,81 @@
 /// | Globex   | open    |
 /// ```
 ///
+/// ### R10: Requests from the application's own pages
+/// - R10.1 — After `sameOrigin` is called, every request the tester sends shall carry the header
+///   `sec-fetch-site: same-origin` before any request cycle listener sees it: page starts,
+///   clicks, submits, Ajax requests and the redirects the tester follows, whether they go through
+///   the testkit or straight through the tester.
+///   _(why: Wicket's `ResourceIsolationRequestCycleListener` refuses a request that says nothing
+///   about where it comes from, and reads its headers as early as `onBeginRequest`)_
+/// - R10.2 — Where a request already carries a `sec-fetch-site` header, its name in any case,
+///   the testkit shall leave it as it is.
+///   _(why: a test can still send a cross-site request, to see the application refuse it)_
+/// - R10.3 — `sameOrigin` shall apply to the tester, through every wrapper of it, until the tester
+///   is discarded. Calling it again shall change nothing. It shall return the testkit it was
+///   called on.
+///   _(why: the testkit is a light wrapper, and page objects often make their own)_
+///
+/// A test whose application installs `ResourceIsolationRequestCycleListener`:
+///
+/// ```java
+/// WicketTestkit kit = WicketTestkit.of(tester).sameOrigin();
+/// ```
+///
+/// ### R11: Status of the last response
+/// - R11.1 — When `assertStatus` is called and the last response has the given status, the
+///   testkit shall pass.
+/// - R11.2 — If the last response has another status, then `assertStatus` shall throw an
+///   opentest4j `AssertionFailedError` whose message is
+///   `Expected status <n> for the last response, but it was <m>.`, with the two statuses as its
+///   expected and actual values.
+/// - R11.3 — If the tester has not handled a request yet, then `assertStatus`, `assertText` and
+///   `assertNoText` shall throw an `AssertionError` whose message is
+///   `The tester has not handled a request yet.`
+///
+/// WicketTester throws a page's exceptions by default. To see the status the application's
+/// exception mapper answers with, as a browser would, the test turns that off first:
+///
+/// ```java
+/// tester.setExposeExceptions(false);
+/// tester.startPage(OrderPage.class, new PageParameters().set("id", 9999));
+/// kit.assertStatus(404);
+/// ```
+///
+/// ### R12: Text on the page
+/// - R12.1 — When `assertText` is called and the page text contains the given text, its
+///   whitespace as in shown text, the testkit shall pass. The text is compared literally, case
+///   included.
+///   _(why: `WicketTester.assertContains` takes a regular expression and searches the markup, so
+///   `Plumbing (inactive)` fails on a page that shows exactly that)_
+/// - R12.2 — If the page text doesn't contain the text, then `assertText` shall throw an
+///   `AssertionError` whose message is
+///   `Expected the page to show "<text>", but it doesn't; its text: "<excerpt>"`. The excerpt
+///   starts at the longest run of the text's leading words that the page text contains, or at the
+///   start of the page text if it doesn't contain the first word.
+///   _(why: the reader sees the text where it was expected to differ, such as `Plumbing (Inactive)`)_
+/// - R12.3 — When `assertNoText` is called, the testkit shall pass if the page text doesn't
+///   contain the given text, and otherwise throw an `AssertionError` whose message is
+///   `Expected the page not to show "<text>", but it does: "<excerpt>"`, the excerpt starting at
+///   the first place the page text contains it.
+/// - R12.4 — If `assertText` or `assertNoText` is given a blank text, then it shall throw an
+///   `IllegalArgumentException`.
+///   _(why: every page contains an empty text)_
+/// - R12.5 — If the last request was an Ajax request, then `assertText` and `assertNoText` shall
+///   throw an `AssertionError` whose message is
+///   `The last response is an Ajax response, which shows no page; assert on its components with assertOnAjaxResponse, or render the page again.`
+///   _(why: an Ajax response holds a few components' markup, not what the page shows)_
+///
+/// A select that offers a category no longer in use, and the message when it says otherwise:
+///
+/// ```java
+/// kit.assertText("Plumbing (inactive)");
+/// ```
+///
+/// ```
+/// Expected the page to show "Plumbing (inactive)", but it doesn't; its text: "Category Plumbing (Inactive) Electrical Save"
+/// ```
+///
 /// ## Out of scope
 /// - a root other than the last rendered page: narrow a locator with `inside` instead
 /// - path-based assertions on the started component itself after `startComponentInPage(Class)`
@@ -508,7 +654,6 @@
 /// - a `wicket:id` instead of a locator for the testkit's own actions and assertions, such as
 ///   `click` or `assertLabel`: on a whole page ids repeat, in rows, panels and dialogs, and these
 ///   methods don't say what kind of component they act on; a locator says what the test means
-/// - file uploads: use `formTester()`
 /// - selecting a choice by its index: an index picks another choice once the choices are
 ///   reordered, and for a radio group it counts hidden radios too; use `choose`, or
 ///   `formTester().select(...)` if an index is really meant
@@ -518,8 +663,9 @@
 /// - comparing a `DataTable` with a table: its cells all have the id `cell`, so a header can't
 ///   name them
 /// - a base class for page objects; the README shows page objects built on locators
-/// - Spring and `@WicketTest` integration (the dev.jbaby Wicket Spring Boot starter's test
-///   module)
-/// - markup or HTML assertions beyond WicketTester's own
+/// - Spring and `@WicketTest` integration: the Wicket Spring Boot starter's test module,
+///   `dev.jbaby:wicket-spring-boot-starter-test`, from 0.4.0 on for Wicket 11
+/// - markup or HTML assertions beyond WicketTester's own: `assertText` and `assertNoText` compare
+///   what a reader sees, not markup. For a regular expression, use `WicketTester.assertContains`.
 /// - browser testing
 package dev.jbaby.wicket.testkit;

@@ -72,6 +72,16 @@ public final class Locator<T extends Component> {
     /// kit.form("order").set(byLabel("Customer"), "Globex").submit();
     /// ```
     ///
+    /// A field found by `byLabel` is a `FormComponent<?>`. For a field of a specific type, locate
+    /// that type by its label, and `one` returns it typed:
+    ///
+    /// ```java
+    /// ListMultipleChoice<?> categories = kit.one(locate(ListMultipleChoice.class).withLabel("Categories"));
+    /// ```
+    ///
+    /// Only the step to a parameterized type, such as `ListMultipleChoice<Long>`, stays an
+    /// unchecked cast: a class literal can't carry its type argument.
+    ///
     /// @param text the label's text
     /// @return a locator for form components with that label
     public static Locator<FormComponent<?>> byLabel(String text) {
