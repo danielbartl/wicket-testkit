@@ -1,4 +1,4 @@
-# wicket-testkit API (0.4.0)
+# wicket-testkit API (0.5.0)
 
 Every method, what it does, and how it fails. The Javadoc of the library has an example for
 each; the user guide is at https://danielbartl.github.io/wicket-testkit/guide.html.
@@ -74,6 +74,16 @@ method resolves its locator against `tester.getLastRenderedPage()` at the time o
 | `exists(Locator<?>)` | stops at the first match, including hidden components unless `visible()` is specified |
 | `one(Locator<T>)` | the located component, typed |
 | `pathOf(Locator<?>)` | its page-relative path, for any WicketTester method |
+| `texts(Locator<?>)` | `List<String>`: the shown text of each visible match, in page order (tree order, a reusing `ListView`'s items in index order); empty for none. Shown text is the model object through the converter, unescaped, empty for none, whitespace normalized. An unreadable model fails with `<description> (at <path>): the component's model object cannot be read` and the exception as cause |
+| `sameOrigin()` | returns the kit; from now on every request of the tester carries `sec-fetch-site: same-origin` unless the test set that header itself (any case), including requests resumed after an intercept page. No way to turn it off: use another tester |
+| `assertStatus(int)` | the last response's status; an `AssertionFailedError` `Expected status 404 for the last response, but it was 200.` with expected and actual |
+| `assertText(String)` | the last response's page text contains the text, literally. Page text: markup without comments and `head`/`script`/`style`/`template` elements; tags of inline phrasing elements (`a`, `b`, `span`, `strong`, `em`, `label`, `code`, …) and `wicket:` tags leave nothing, other tags a space; references decoded; whitespace normalized. Fails with `Expected the page to show "<text>", but it doesn't; its text: "<excerpt>"` (at most 200 chars, from 60 before the longest found run of the text's leading words) |
+| `assertNoText(String)` | the opposite: `Expected the page not to show "<text>", but it does: "<excerpt>"` |
+
+`assertStatus`, `assertText` and `assertNoText` fail with `The tester has not handled a request
+yet.` before any request. `assertText` and `assertNoText` throw `IllegalArgumentException` for
+blank text, and refuse an Ajax response: `The last response is an Ajax response, which shows no
+page; assert on its components with assertOnAjaxResponse, or render the page again.`
 
 - `click`, `ajax`, `form`, `assertLabel`, `assertModelObject`, `assertEnabled`, `assertDisabled`,
   `assertFeedback`, `assertNoFeedback` and `assertRows` fail on a component that is not visible
@@ -103,7 +113,7 @@ Pass a locator or a `wicket:id` to identify a component.
 | `set`, `choose`, `chooseMultiple`, `setAndAjax`, `chooseAndAjax` | `locate(FormComponent.class).withId(id)` |
 | `check`, `uncheck` | `locate(CheckBox.class).withId(id)` |
 | `submit` | `locate(Component.class).withId(id)` that is an `IFormSubmittingComponent` ("submits a form") |
-| `ajax` | `locate(Component.class).withId(id)` |
+| `ajax`, `attach` | `locate(Component.class).withId(id)` |
 
 With an id, failures are those of that locator, but the prefix names the class found:
 `a DropDownChoice with id "country" (at order:details:country): …`.
@@ -122,7 +132,9 @@ With an id, failures are those of that locator, but the prefix names the class f
 | `ajax(component, String event)` | `executeAjaxEvent` with the values set so far |
 | `submit()` | `FormTester.submit()` targets the root form. Use a button for a nested form. |
 | `submit(button)` | `FormTester.submit(Component)`: Ajax for `AjaxButton`/`AjaxSubmitLink` |
-| `formTester()` | the `FormTester`, with the values set so far, e.g. for `setFile` or `select(path, index)` |
+| `attach(field, Path... files)` | `FormTester.setFile` for each file on the one `FileUploadField`/`MultiFileUploadField` that is or is inside the located component; content type from `URLConnection.getFileNameMap()`, else `application/octet-stream`; adds to earlier attachments |
+| `attach(field, Path file, String contentType)` | the same with that content type |
+| `formTester()` | the `FormTester`, with the values set so far, e.g. for `select(path, index)` |
 
 - `choose` works on an `AbstractChoice` (`DropDownChoice`, `RadioChoice`, …) or a `RadioGroup`;
   `chooseMultiple` on a `ListMultipleChoice` (`CheckBoxMultipleChoice`, …) or a `CheckGroup`.
@@ -153,6 +165,14 @@ The following conditions raise an `AssertionError` with the locator and path.
   When a choice looks identical but fails equality, try a typed predicate.
 - A predicate accepts no choices or accepts multiple choices for `choose`.
 - The tester has handled another request since the helper was created.
+- `attach` finds no file upload field (`the component has no file upload field; attach works
+  on a FileUploadField or a MultiFileUploadField, or a component that contains one`), several
+  (`the component contains 2 file upload fields: <paths>`), or a hidden or disabled one
+  (`the file upload field (at <path>) is not visible in hierarchy`).
+
+`attach` throws `IllegalArgumentException` before anything is attached for no files
+(`attach needs at least one file`), a path that isn't an existing regular file
+(`Can't attach <path>: it isn't an existing regular file`) or a blank content type.
 
 ## Tables for assertRows
 
@@ -234,6 +254,16 @@ the original matches without rerunning predicates.
 hints.
 
 ## Versions
+
+For 0.4.0, use these alternatives.
+
+| 0.5.0 | In 0.4.0 |
+|---|---|
+| `WicketTestkit.of(tester).sameOrigin()` | `tester.addRequestHeader("sec-fetch-site", "same-origin")` before each request; a request resumed after an intercept page still fails |
+| `kit.assertStatus(404)` | `assertThat(tester.getLastResponse().getStatus()).isEqualTo(404)` |
+| `kit.assertText("Plumbing (inactive)")` | search `tester.getLastResponseAsString()` yourself; `assertContains` takes a regular expression over markup |
+| `kit.texts(locator)` | `kit.all(locator)` and each component's `getDefaultModelObjectAsString()` |
+| `form.attach(byLabel("Images"), path)` | `form.formTester().setFile("images:input", new org.apache.wicket.util.file.File(path.toFile()), "image/png")` |
 
 For 0.3.0 on Wicket 11 and Java 21, use these alternatives.
 

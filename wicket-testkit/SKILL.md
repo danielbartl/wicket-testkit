@@ -13,8 +13,10 @@ Prefer it over string paths for every new Wicket test. A path like `"form:items:
 encodes the whole tree on the way to the component: wrap a container around the list or sort the
 rows, and the test breaks or, worse, checks the wrong row.
 
-This skill targets **0.4.0**. Check the project's build file before choosing an API. For
-0.3.0, use explicit panel locators, typed field locators and separate edit and Ajax calls.
+This skill targets **0.5.0**. Check the project's build file before choosing an API. On
+0.4.0, `sameOrigin`, `assertStatus`, `assertText`, `assertNoText`, `texts` and `attach` don't
+exist yet. For 0.3.0, use explicit panel locators, typed field locators and separate edit and
+Ajax calls.
 Wicket 10 projects use 0.2.0. See the [version guide](references/api.md#versions) for
 alternatives on each older release.
 
@@ -24,13 +26,19 @@ alternatives on each older release.
 <dependency>
     <groupId>dev.jbaby</groupId>
     <artifactId>wicket-testkit</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
     <scope>test</scope>
 </dependency>
 ```
 
 It brings no dependencies of its own and uses the project's `wicket-core` and
 `org.apache.wicket:wicket-tester`, which must be on the test classpath.
+
+**Clicks and submits answer 403?** The application checks where requests come from with
+Wicket's `ResourceIsolationRequestCycleListener`, which the Wicket Spring Boot starter 0.4.0
+installs whenever Spring Security is present. Use `WicketTestkit.of(tester).sameOrigin()`:
+every request of that tester then says `sec-fetch-site: same-origin`, as a browser does on the
+application's own pages. A header the test sets itself still wins.
 
 ```java
 import static dev.jbaby.wicket.testkit.locator.Locator.byLabel;
@@ -97,6 +105,16 @@ unique and say what the test means:
 | counting matches, or "none" | `kit.assertCount(locator, n)` |
 | any other `WicketTester` method | `tester.someMethod(kit.pathOf(locator), …)` |
 | your own check on the component | `kit.one(locator)` returns it, typed |
+| what a list shows, without spelling out every row | `kit.texts(locator)` returns the shown texts of the visible matches, in page order |
+| `tester.assertContains("…")` for text a user reads | `kit.assertText("Plumbing (inactive)")`, `kit.assertNoText("Archived")` |
+| the HTTP status of the last response | `kit.assertStatus(404)` |
+
+`assertText` and `assertNoText` compare literally, not as a regular expression, with the page
+text a reader sees: tags, comments, `head`, `script`, `style` and `template` don't count, an
+inline tag such as `<b>` joins the words around it, and character references are decoded. They
+need a full page response; after an Ajax request, use `assertOnAjaxResponse` or render the page
+again. `assertStatus` checks what the application answered: for an error page with its status,
+call `tester.setExposeExceptions(false)` first, or the tester throws the exception instead.
 
 Use `kit.assertCount(locator, 0)` for absence. `assertInvisible` needs an existing hidden
 component. For a conditional check use `kit.exists(locator.visible())` if only visible
@@ -153,8 +171,13 @@ kit.form("order")
   Use a submitter targeting the helper's form. After any request call `kit.form(…)` again.
 - Disabled or hidden fields, radios and checks fail instead of silently dropping the value.
   Disabled choices also fail. `choose` fails on a field with a `FormComponentUpdatingBehavior`, which FormTester would submit
-  at once; go through `formTester()` if that is really what you want. Files also go through
-  `formTester()`.
+  at once; go through `formTester()` if that is really what you want.
+- **Files.** `form.attach(byLabel("Images"), Path.of("sink.png"))` finds the one
+  `FileUploadField` or `MultiFileUploadField` that is, or is inside, the located component, so
+  a component library's file field (a panel around the input) works by its label or the panel's
+  id. The content type comes from the file name (JDK file name map, else
+  `application/octet-stream`); pass one with `attach(field, path, "image/heic")`. Attaching
+  again adds files. Don't use `formTester().setFile` with an inner path such as `images:input`.
 
 ## Example tables
 
@@ -243,6 +266,12 @@ The messages say what was searched and what was found; read them before changing
 | `the rows differ` | Compare the expected and actual tables; only the differing rows differ. |
 | `row 2 (at orders:1) has no component with id "x"` | A header id is wrong or the component sits elsewhere. |
 | `The tester has not rendered a page yet.` | Start a page or component first. |
+| `The tester has not handled a request yet.` | `assertStatus`, `assertText` and `assertNoText` need a request first. |
+| `Expected the page to show "…", but it doesn't; its text: "…"` | The excerpt shows the page text around the closest start. Check case, punctuation and what is actually shown. |
+| `The last response is an Ajax response, which shows no page; …` | Assert with `assertOnAjaxResponse`, or render the page again. |
+| `Expected status 404 for the last response, but it was 500.` | The application's exception mapper doesn't answer that exception with 404; check the mapper, or the exception thrown. |
+| `the component has no file upload field` / `contains 2 file upload fields` | Locate the field itself or a component holding exactly one. |
+| `… the component's model object cannot be read` | From `texts`: a model failed; the cause says why. |
 
 When WicketTester's own assertion fails, its message follows the locator and the path:
 `a Label with id "total" (at summary:total): expected: <42> but was: <41>`. Expected and actual
