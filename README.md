@@ -33,15 +33,15 @@ use 0.2.0.
 <dependency>
     <groupId>dev.jbaby</groupId>
     <artifactId>wicket-testkit</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
     <scope>test</scope>
 </dependency>
 ```
 
-Gradle: `testImplementation("dev.jbaby:wicket-testkit:0.4.0")`
+Gradle: `testImplementation("dev.jbaby:wicket-testkit:0.5.0")`
 
-See [what changed in 0.4.0](docs/releases/v0.4.0.md) and
-[how to upgrade from 0.3.0](#upgrading-from-030). The [bundled skill](wicket-testkit/SKILL.md)
+See [what changed in 0.5.0](docs/releases/v0.5.0.md): everything from 0.4.0 works as before.
+From 0.3.0, see [how to upgrade](#upgrading-from-030). The [bundled skill](wicket-testkit/SKILL.md)
 includes examples for writing Wicket tests with Claude Code.
 
 ## Locating components
@@ -157,6 +157,38 @@ The other levels have `assertDebug`, `assertInfo`, `assertSuccess`, `assertWarni
 if there are zero or multiple visible panels. Pass a panel locator to `assertFeedback`
 or `assertNoFeedback` to select a specific panel.
 
+**Status.** `assertStatus` checks the HTTP status of the last response, after the redirects
+the tester followed. WicketTester throws a page's exceptions by default, so a page that fails
+never answers with a status. To see the status the application's exception mapper answers with,
+as a browser would, turn that off first:
+
+```java
+tester.setExposeExceptions(false);
+tester.startPage(OrderPage.class, new PageParameters().set("id", 9999));
+kit.assertStatus(404);
+```
+
+Any other status fails with `Expected status 404 for the last response, but it was 200.`
+Keep exceptions exposed in every other test, so that an unexpected one fails with its stack
+trace instead of answering 500.
+
+**Text on the page.** `WicketTester.assertContains` takes a regular expression and searches the
+markup, so `assertContains("Plumbing (inactive)")` fails on a page that shows exactly that.
+`assertText` and `assertNoText` compare a text literally, case included, with the page's text as a
+reader sees it: no comments, scripts, styles or `head`, inline tags such as `<b>` left out, other
+tags as spaces, character references decoded and whitespace as one space.
+
+```java
+kit.assertText("Plumbing (inactive)");
+kit.assertNoText("Gardening");
+```
+
+A missing text fails with the page's text from where the text's first words are:
+
+```
+Expected the page to show "Plumbing (inactive)", but it doesn't; its text: "Category Plumbing (Inactive) Electrical Save"
+```
+
 For any `WicketTester` method without a counterpart here, `pathOf` gives you the path, and for any
 other check, `one` gives you the component:
 
@@ -173,6 +205,40 @@ and include hidden components unless the locator specifies `visible()`.
 List<Label> customers = kit.all(locate(Label.class).withId("customer"));
 boolean canContinue = kit.exists(locate(Link.class).withId("next").visible().enabled());
 ```
+
+`kit.texts` returns what the visible matches show, in the order of the page, so a test can check
+that a list shows a name without spelling out the whole table. Each text is read as `assertRows`
+reads a cell: the model object as the component's converter writes it, unescaped, with whitespace
+as a browser shows it.
+
+```java
+assertThat(kit.texts(locate(Label.class).withId("customer"))).contains("Globex");
+```
+
+### Applications that check where requests come from
+
+An application that installs Wicket's `ResourceIsolationRequestCycleListener`, as many do beside
+Spring Security and as the Wicket Spring Boot starter 0.4.0 does for them, refuses every click,
+submit and Ajax request of a plain `WicketTester` with 403: the tester's requests say nothing
+about where they come from. `sameOrigin` makes them say what a browser says on the application's
+own pages, `sec-fetch-site: same-origin`:
+
+```java
+WicketTestkit kit = WicketTestkit.of(tester).sameOrigin();
+```
+
+The setting belongs to the tester. It holds for every request from then on, including page
+starts, redirects and the tester's own methods, and for every wrapper of the tester. There is
+no way to turn it off. A request that has a `sec-fetch-site` header of its own keeps it, so a
+test can still check that the application refuses a cross-site request:
+
+```java
+tester.getRequest().setHeader("sec-fetch-site", "cross-site");
+kit.click(locate(Link.class).withId("delete"));
+```
+
+Write the header's name in lower case. Unlike a servlet container, the tester's mock request
+matches header names case-sensitively, and Wicket asks for this one in lower case.
 
 ### Forms
 
@@ -260,8 +326,22 @@ and uses the values left by earlier behaviors to check for a missing selection. 
 appears, earlier changes stand and the later request stops.
 After any request, call `kit.form(...)` again.
 
-For anything the helper doesn't offer, such as files, `formTester()` returns the `FormTester`
-behind it.
+**Files.** `attach` sends files with the form. It takes the file field, or a component that
+wraps it, such as a component library's panel around a `FileUploadField`, and finds the one
+`FileUploadField` or `MultiFileUploadField` inside, so the test needs neither the input's
+`wicket:id` nor Wicket's own `File` type:
+
+```java
+kit.form("ticket")
+    .attach(byLabel("Images"), Path.of("sink.png"), Path.of("floor.jpg"))
+    .attach("invoice", Path.of("invoice.scan"), "application/pdf")
+    .submit("save");
+```
+
+Each file goes with the content type its name stands for in the JDK's file name map, or
+`application/octet-stream`, unless you pass one.
+
+For anything the helper doesn't offer, `formTester()` returns the `FormTester` behind it.
 
 ### Example tables
 

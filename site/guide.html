@@ -99,9 +99,15 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
             <li><a href="#names">Names</a></li>
           </ol>
         </li>
-        <li><a href="#acting">Clicking and Ajax</a></li>
+        <li><a href="#acting">Clicking and Ajax</a>
+          <ol>
+            <li><a href="#same-origin">Applications that check where requests come from</a></li>
+          </ol>
+        </li>
         <li><a href="#asserting">Asserting</a>
           <ol>
+            <li><a href="#status">The status of the last response</a></li>
+            <li><a href="#text">Text on the page</a></li>
             <li><a href="#feedback">Feedback messages</a></li>
           </ol>
         </li>
@@ -110,6 +116,7 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
           <ol>
             <li><a href="#forms-ids">By wicket:id</a></li>
             <li><a href="#forms-choices">Choices</a></li>
+            <li><a href="#forms-files">Files</a></li>
             <li><a href="#forms-submit">Submitting</a></li>
             <li><a href="#forms-ajax">Ajax on fields</a></li>
             <li><a href="#forms-requests">One helper per form and request</a></li>
@@ -129,7 +136,7 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
 
   <main class="doc">
     <header>
-      <p class="eyebrow">User guide · 0.4.0</p>
+      <p class="eyebrow">User guide · 0.5.0</p>
       <h1>Testing Wicket pages with locators</h1>
       <p>Everything about wicket-testkit: how to find components, act on them, fill in forms, read the failure
         messages and build page objects. It assumes you know Apache Wicket and its <code>WicketTester</code>.</p>
@@ -166,13 +173,13 @@ h2:hover .anchor, h3:hover .anchor, .anchor:focus { opacity: 1; }
       <pre><code data-lang="xml">&lt;dependency&gt;
     &lt;groupId&gt;dev.jbaby&lt;/groupId&gt;
     &lt;artifactId&gt;wicket-testkit&lt;/artifactId&gt;
-    &lt;version&gt;0.4.0&lt;/version&gt;
+    &lt;version&gt;0.5.0&lt;/version&gt;
     &lt;scope&gt;test&lt;/scope&gt;
 &lt;/dependency&gt;</code></pre>
     </div>
     <div class="code">
       <div class="bar"><span class="name">build.gradle.kts</span><button class="copy" type="button">Copy</button></div>
-      <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.4.0")</code></pre>
+      <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.5.0")</code></pre>
     </div>
     <p>It brings no dependencies of its own. It uses the <code>wicket-core</code> and <code>wicket-tester</code> your
       project already has, so your Wicket version wins. The tester classes live in their own artifact,
@@ -317,6 +324,16 @@ locate(Label.class).matching(label -&gt; label.getDefaultModelObjectAsString().i
       The second stops at the first match. Add <code>visible()</code> to exclude hidden components.</p>
     <div class="code"><pre><code data-lang="java">List&lt;Label&gt; customers = kit.all(locate(Label.class).withId("customer"));
 boolean canContinue = kit.exists(locate(Link.class).withId("next").visible().enabled());</code></pre></div>
+    <p><code>kit.texts</code> returns what the matches show, to check that a list shows a name without spelling out
+      the whole <a href="#tables">table</a>. Each text is the component&#8217;s model object as its converter writes
+      it, unescaped, with whitespace as a browser shows it: what <code>assertRows</code> reads from a cell. Hidden
+      matches show nothing and are left out. The texts come in the order of the page, which differs from the tree
+      order of <code>all</code> only for a <code>ListView</code> that reuses its items.</p>
+    <div class="code"><pre><code data-lang="java">assertThat(kit.texts(locate(Label.class).withId("customer")))
+    .contains("Globex")
+    .doesNotContain("Initech");</code></pre></div>
+    <p>For a component that isn&#8217;t a label, the text is still its model object&#8217;s, not its markup: for a
+      link&#8217;s text, locate the label inside the link.</p>
     <p>The locating layer, <code>dev.jbaby.wicket.testkit.locator</code>, uses nothing from wicket-tester, so it works
       on any component tree.</p>
 
@@ -333,6 +350,12 @@ boolean canContinue = kit.exists(locate(Link.class).withId("next").visible().ena
     <div class="code"><pre><code data-lang="java">import static dev.jbaby.wicket.testkit.locator.Locator.byLabel;
 
 kit.form("order").set(byLabel("Customer"), "Globex").submit("save");</code></pre></div>
+    <p><code>byLabel(text)</code> is short for <code>locate(FormComponent.class).withLabel(text)</code>, so
+      <code>one</code> returns a <code>FormComponent&lt;?&gt;</code>. To get a field of a specific type, locate that
+      type by its label, and <code>one</code> returns it typed:</p>
+    <div class="code"><pre><code data-lang="java">ListMultipleChoice&lt;?&gt; categories = kit.one(locate(ListMultipleChoice.class).withLabel("Categories"));</code></pre></div>
+    <p>Only the step to a parameterized type, such as <code>ListMultipleChoice&lt;Long&gt;</code>, stays an unchecked
+      cast: a class literal can&#8217;t carry its type argument.</p>
     <p>Whitespace at either end doesn&#8217;t count, and every run of whitespace, non-breaking spaces included, counts
       as one space, so a label spread over lines in the markup still matches. A label matches as it is written, and
       also as text: <code>Terms &amp;amp; &lt;b&gt;conditions&lt;/b&gt;</code> matches &#8220;Terms &amp;
@@ -385,6 +408,23 @@ kit.ajax(locate(WebMarkupContainer.class).withId("row").inRowOf(order), "dblclic
       form input. Without prepared input, an <code>AjaxFormComponentUpdatingBehavior</code> can empty
       the field. Use the <a href="#forms-ajax">form helper&#8217;s <code>ajax</code></a> to send the new value.</p></div>
 
+    <h3 id="same-origin">Applications that check where requests come from<a class="anchor" href="#same-origin" aria-label="Link to this section">#</a></h3>
+    <p>An application that installs Wicket&#8217;s <code>ResourceIsolationRequestCycleListener</code>, as many do
+      beside Spring Security and as the <a href="#spring">Wicket Spring Boot starter</a> does for them, refuses every click, submit and Ajax request of a plain <code>WicketTester</code> with
+      403: the tester&#8217;s requests carry neither a <code>Sec-Fetch-Site</code> nor an <code>Origin</code> header.
+      <code>sameOrigin</code> makes them say what a browser says on the application&#8217;s own pages,
+      <code>sec-fetch-site: same-origin</code>:</p>
+    <div class="code"><pre><code data-lang="java">WicketTestkit kit = WicketTestkit.of(tester).sameOrigin();</code></pre></div>
+    <p>The setting belongs to the tester. From then on it holds for every request, including page starts, followed
+      redirects and the tester&#8217;s own methods, and for every wrapper of the tester, until the tester is
+      discarded. It can&#8217;t be turned off. A request that already has a <code>sec-fetch-site</code> header keeps
+      it, so a test can still check that the application refuses a cross-site request:</p>
+    <div class="code"><pre><code data-lang="java">tester.getRequest().setHeader("sec-fetch-site", "cross-site");
+kit.click(locate(Link.class).withId("delete"));</code></pre></div>
+    <div class="note"><p>Write the header&#8217;s name in lower case. Unlike a servlet container, the tester&#8217;s
+      <code>MockHttpServletRequest</code> matches header names case-sensitively, and Wicket asks for this one in
+      lower case.</p></div>
+
     <h2 id="asserting">Asserting<a class="anchor" href="#asserting" aria-label="Link to this section">#</a></h2>
     <p>Most assertions locate one component and call the corresponding WicketTester method.
       <code>assertCount</code> checks the whole set of matches.</p>
@@ -416,6 +456,39 @@ kit.assertNoFeedbackOn(locate(TextField.class).withId("customer"));
 kit.assertCount(locate(Label.class).withId("customer"), 3);</code></pre></div>
     <p><code>assertInvisible</code> needs the component to exist, hidden. To assert that nothing matches at all, use
       <code>assertCount(locator, 0)</code>.</p>
+    <h3 id="status">The status of the last response<a class="anchor" href="#status" aria-label="Link to this section">#</a></h3>
+    <p><code>assertStatus</code> checks the HTTP status of the tester&#8217;s last response, after the redirects it
+      followed. It needs no locator, and WicketTester has no method for it.</p>
+    <p>WicketTester throws a page&#8217;s exceptions by default, so a page that fails never answers with a status. To
+      see the status the application&#8217;s exception mapper answers with, as a browser would, turn that off first.
+      Here a page whose order doesn&#8217;t exist lets the service&#8217;s &#8220;not found&#8221; reach the
+      application&#8217;s exception mapper, which answers 404:</p>
+    <div class="code"><pre><code data-lang="java">tester.setExposeExceptions(false);
+tester.startPage(OrderPage.class, new PageParameters().set("id", 9999));
+kit.assertStatus(404);</code></pre></div>
+    <p>Any other status fails with both statuses, as expected and actual values for the IDE:</p>
+    <div class="message"><pre>Expected status 404 for the last response, but it was 200.</pre></div>
+    <div class="note"><p>Keep exceptions exposed in every other test. An unexpected exception then fails the test with
+      its stack trace, where with <code>setExposeExceptions(false)</code> it would only answer 500.</p></div>
+    <h3 id="text">Text on the page<a class="anchor" href="#text" aria-label="Link to this section">#</a></h3>
+    <p><code>WicketTester.assertContains</code> takes a regular expression and searches the markup, so
+      <code>assertContains("Plumbing (inactive)")</code> fails on a page that shows exactly that: the parentheses
+      are a group. <code>assertText</code> and <code>assertNoText</code> compare a text literally, case included,
+      with the page&#8217;s text as a reader sees it:</p>
+    <div class="code"><pre><code data-lang="java">kit.assertText("Plumbing (inactive)");
+kit.assertText("O'Brien &amp; Sons");
+kit.assertNoText("Gardening");</code></pre></div>
+    <p>The page&#8217;s text leaves out comments and the <code>head</code>, <code>script</code>, <code>style</code>
+      and <code>template</code> elements. Inline tags such as <code>&lt;b&gt;</code>, <code>&lt;span&gt;</code> or
+      <code>&lt;a&gt;</code>, and Wicket&#8217;s own <code>wicket:</code> tags, leave nothing, so
+      <code>Cha&lt;b&gt;rac&lt;/b&gt;ters</code> reads <code>Characters</code>. Every other tag separates words,
+      so two table cells read <code>Left Right</code>. Character references are decoded, and every run of
+      whitespace, in the page and in the text, counts as one space.</p>
+    <p>A text the page doesn&#8217;t show fails with the page&#8217;s text from where the text&#8217;s first words
+      are:</p>
+    <div class="message"><pre>Expected the page to show "Plumbing (inactive)", but it doesn't; its text: "Category Plumbing (Inactive) Electrical Save"</pre></div>
+    <p>After an Ajax request both fail: an Ajax response holds a few components&#8217; markup, not what the page
+      shows. Use <code>assertOnAjaxResponse</code> and the component assertions then, or render the page again.</p>
     <h3 id="feedback">Feedback messages<a class="anchor" href="#feedback" aria-label="Link to this section">#</a></h3>
     <p>Use <code>assertFeedback</code> for the panel&#8217;s filtered model and <code>assertFeedbackOn</code> for one
       component. Supply all the expected messages in any order. Each must have the same level, one of
@@ -606,6 +679,22 @@ Near misses (all criteria but one):
       hidden ones and those of a nested group included, so the third radio you see on the page may not be index 2. A
       radio or check that is hidden or disabled fails, because no user could pick it:</p>
     <div class="message"><pre>a RadioGroup with id "speed" (at order:speed): the choice "night" (at order:speed:night) is not enabled in hierarchy</pre></div>
+
+    <h3 id="forms-files">Files<a class="anchor" href="#forms-files" aria-label="Link to this section">#</a></h3>
+    <p><code>attach</code> sends files with the form. Locate the file field by its label, or the component that wraps
+      it: a component library&#8217;s file field is often a panel around a <code>FileUploadField</code>, and
+      <code>attach</code> finds the one <code>FileUploadField</code> or <code>MultiFileUploadField</code> inside. The
+      test needs neither the input&#8217;s <code>wicket:id</code> nor Wicket&#8217;s own <code>File</code> type:</p>
+    <div class="code"><pre><code data-lang="java">kit.form("ticket")
+    .set(byLabel("Title"), "Kitchen sink leaking")
+    .attach(byLabel("Images"), Path.of("sink.png"), Path.of("floor.jpg"))
+    .attach("invoice", Path.of("invoice.scan"), "application/pdf")
+    .submit("save");</code></pre></div>
+    <p>Each file goes with the content type a browser would choose by its name, as the JDK&#8217;s file name map gives
+      it, or <code>application/octet-stream</code>; pass a content type to choose another. Attaching again adds to the
+      files attached before. A component with no file field or several, or a hidden or disabled one, fails before
+      anything is attached; so does a path that isn&#8217;t an existing file:</p>
+    <div class="message"><pre>a WebMarkupContainer with id "gallery" (at ticket:gallery): the component contains 2 file upload fields: ticket:gallery:front, ticket:gallery:back</pre></div>
 
     <h3 id="forms-submit">Submitting<a class="anchor" href="#forms-submit" aria-label="Link to this section">#</a></h3>
     <p>Use <code>submit()</code> to submit a root form directly. To press a particular button, pass its
@@ -895,8 +984,18 @@ void givenAnOpenOrder_whenShippingIt_thenItsStatusIsShipped() {
       method takes any locator, as <code>click</code> and most assertions do.</p>
 
     <h2 id="spring">With Spring Boot<a class="anchor" href="#spring" aria-label="Link to this section">#</a></h2>
-    <p>Any <code>WicketTester</code> works, whoever created it. With the dev.jbaby Wicket Spring Boot starter&#8217;s
-      test module, <code>@WicketTest</code> hands each test a tester running your application; wrap it:</p>
+    <p>Any <code>WicketTester</code> works, whoever created it. The Wicket Spring Boot starter&#8217;s test module
+      hands each test annotated with <code>@WicketTest</code> a tester running your application, with
+      <code>@SpringBean</code> injection:</p>
+    <div class="code"><pre><code data-lang="xml">&lt;dependency&gt;
+    &lt;groupId&gt;dev.jbaby&lt;/groupId&gt;
+    &lt;artifactId&gt;wicket-spring-boot-starter-test&lt;/artifactId&gt;
+    &lt;version&gt;0.4.0&lt;/version&gt;
+    &lt;scope&gt;test&lt;/scope&gt;
+&lt;/dependency&gt;</code></pre></div>
+    <p>The starter 0.4.0 is on Wicket 11.1, for Spring Boot 4.0 to 4.2 and Java 21 to 26, as wicket-testkit 0.4 and
+      later need. Its 0.3 versions are on Wicket 10, where wicket-testkit 0.2.0 is the one to use. The test module
+      doesn&#8217;t bring wicket-testkit; add it in test scope as well, and wrap the tester:</p>
     <div class="code"><pre><code data-lang="java">@WicketTest
 class OrdersPageTests {
 
@@ -910,6 +1009,51 @@ class OrdersPageTests {
 
         // then
         kit.assertCount(locate(Label.class).withId("customer"), 3);
+    }
+}</code></pre></div>
+    <p>Three things the starter does from 0.4.0 on show in tests:</p>
+    <dl>
+      <dt>Spring Security brings Wicket&#8217;s resource isolation</dt>
+      <dd>When the application has Spring Security, the starter installs Wicket&#8217;s
+        <code>ResourceIsolationRequestCycleListener</code>, also in the tester&#8217;s application. Without
+        <a href="#same-origin"><code>sameOrigin</code></a>, every click, submit and Ajax request of the tester answers
+        403.</dd>
+      <dt>Exceptions with a status answer with it</dt>
+      <dd>The starter answers a <code>ResponseStatusException</code>, or an exception annotated with
+        <code>@ResponseStatus</code>, with its status. With exceptions no longer exposed,
+        <a href="#status"><code>assertStatus</code></a> sees it.</dd>
+      <dt>Spring Security&#8217;s refusals go back to Spring Security</dt>
+      <dd>The starter hands an <code>AccessDeniedException</code> to Spring Security&#8217;s filters, which a
+        <code>WicketTester</code> doesn&#8217;t run, so under the tester it ends as Wicket&#8217;s error page with 500,
+        not 403. Keep exceptions exposed and assert the exception, or check the 403 over HTTP, with MockMvc or a
+        server.</dd>
+    </dl>
+    <div class="code"><pre><code data-lang="java">@WicketTest
+class TicketPageTests {
+
+    @Test
+    void givenNoTicket9999_whenOpeningItsPage_thenItIsNotFound(WicketTester tester) {
+        // given
+        var kit = WicketTestkit.of(tester).sameOrigin();
+        tester.setExposeExceptions(false);
+
+        // when
+        tester.startPage(TicketPage.class, new PageParameters().set("id", 9999));
+
+        // then
+        kit.assertStatus(404);
+    }
+
+    @Test
+    void givenAnotherResidentsTicket_whenOpeningItsPage_thenAccessIsDenied(WicketTester tester) {
+        // given
+        var ticket = new PageParameters().set("id", 42);
+
+        // when
+        var failure = catchThrowable(() -> tester.startPage(TicketPage.class, ticket));
+
+        // then
+        assertThat(failure).hasRootCauseInstanceOf(AccessDeniedException.class);
     }
 }</code></pre></div>
 
@@ -982,6 +1126,7 @@ class OrdersPageTests {
         <thead><tr><th>Method</th><th>Does</th></tr></thead>
         <tbody>
           <tr><td><code>static of(WicketTester tester)</code></td><td>Wraps a tester.</td></tr>
+          <tr><td><code>sameOrigin()</code></td><td>Every later request of the tester <a href="#same-origin">comes from the application&#8217;s own pages</a></td></tr>
           <tr><td><code>click(Locator&lt;?&gt;)</code></td><td><code>clickLink</code></td></tr>
           <tr><td><code>ajax(Locator&lt;?&gt;, String event)</code></td><td><code>executeAjaxEvent</code>; fails without a behavior for the event</td></tr>
           <tr><td><code>form(Locator&lt;? extends Form&gt;)</code>, <code>form(String id)</code></td><td>A <code>FormHelper</code> for the <a href="#forms-requests">current request</a></td></tr>
@@ -996,9 +1141,12 @@ class OrdersPageTests {
           <tr><td><code>assertNoFeedbackOn(Locator&lt;?&gt;)</code></td><td>No messages for that component</td></tr>
           <tr><td><code>assertOnAjaxResponse(Locator&lt;?&gt;)</code></td><td><code>assertComponentOnAjaxResponse</code></td></tr>
           <tr><td><code>assertCount(Locator&lt;?&gt;, int)</code></td><td>How many match</td></tr>
+          <tr><td><code>assertStatus(int)</code></td><td>The <a href="#status">status of the last response</a></td></tr>
+          <tr><td><code>assertText(String)</code>, <code>assertNoText(String)</code></td><td>The <a href="#text">page&#8217;s text</a> shows the text, literally, or doesn&#8217;t</td></tr>
           <tr><td><code>assertRows(Locator&lt;? extends AbstractRepeater&gt;, String table)</code></td><td>A repeater&#8217;s rows against an example table</td></tr>
           <tr><td><code>one(Locator&lt;T&gt;)</code></td><td>The located component, typed</td></tr>
           <tr><td><code>all(Locator&lt;T&gt;)</code></td><td>A <code>List&lt;T&gt;</code> in component tree order</td></tr>
+          <tr><td><code>texts(Locator&lt;?&gt;)</code></td><td>What the visible matches show, in page order</td></tr>
           <tr><td><code>exists(Locator&lt;?&gt;)</code></td><td>Whether any component matches</td></tr>
           <tr><td><code>pathOf(Locator&lt;?&gt;)</code></td><td>Its page-relative path</td></tr>
         </tbody>
@@ -1022,6 +1170,7 @@ class OrdersPageTests {
           <tr><td><code>chooseAndAjax(field, Object choice, String event)</code>, <code>chooseAndAjax(field, Class&lt;C&gt;, Predicate&lt;? super C&gt;, String description, String event)</code></td><td>Selects a choice and fires the event on that field</td></tr>
           <tr><td><code>submit()</code></td><td><code>FormTester.submit()</code></td></tr>
           <tr><td><code>submit(button)</code></td><td>Submits through an <a href="#forms-submit"><code>IFormSubmittingComponent</code></a>, using Ajax for <code>AjaxButton</code> and <code>AjaxSubmitLink</code></td></tr>
+          <tr><td><code>attach(field, Path…)</code>, <code>attach(field, Path, String contentType)</code></td><td><code>FormTester.setFile</code> for each file, on the <a href="#forms-files">file field in the located component</a></td></tr>
           <tr><td><code>formTester()</code></td><td>The <code>FormTester</code> itself</td></tr>
         </tbody>
       </table>

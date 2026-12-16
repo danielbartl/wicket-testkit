@@ -386,6 +386,8 @@ To pick one, add:
             keeps the test working.</li>
           <li><strong>Ajax on fields.</strong> <a href="guide.html#forms-ajax">Edit a field and fire its event</a>
             with <code>setAndAjax</code> or <code>chooseAndAjax</code>.</li>
+          <li><strong>Files.</strong> <a href="guide.html#forms-files"><code>attach</code></a> finds the file field
+            inside a component library&#8217;s panel by its label.</li>
           <li><strong>Across page objects.</strong> Wrappers of the same tester
             <a href="guide.html#forms-requests">share one helper per form and request</a>.
             Conflicting input names fail before one form can overwrite another&#8217;s values.</li>
@@ -508,10 +510,13 @@ but was:
         <h2 id="install-title">One test dependency.</h2>
         <p>wicket-testkit uses the <code>wicket-core</code> and <code>wicket-tester</code> your project already has,
           so your Wicket version wins. Wicket 11 on Java 21 or newer; for Wicket 10, use 0.2.0.</p>
-        <p class="status-note">Find version 0.4.0 on
+        <p class="status-note">Find version 0.5.0 on
           <a href="https://central.sonatype.com/artifact/dev.jbaby/wicket-testkit">Maven Central</a>.
-          Explore <a href="guide.html#resolving"><code>kit.all</code> and <code>kit.exists</code></a>
-          and <a href="guide.html#feedback">feedback shortcuts</a>.</p>
+          New in it: <a href="guide.html#same-origin"><code>sameOrigin</code></a> for applications that check
+          where requests come from, <a href="guide.html#text"><code>assertText</code></a> for literal text,
+          <a href="guide.html#status"><code>assertStatus</code></a>,
+          <a href="guide.html#resolving"><code>kit.texts</code></a> and
+          <a href="guide.html#forms-files">file uploads</a>.</p>
         <p>The first test assumes your <code>OrdersPage</code> has a label with the id <code>title</code>.
           The <a href="guide.html#start">getting started example</a> takes the next step and checks an Ajax update
           in a specific row.</p>
@@ -528,7 +533,7 @@ but was:
               <pre><code data-lang="xml">&lt;dependency&gt;
     &lt;groupId&gt;dev.jbaby&lt;/groupId&gt;
     &lt;artifactId&gt;wicket-testkit&lt;/artifactId&gt;
-    &lt;version&gt;0.4.0&lt;/version&gt;
+    &lt;version&gt;0.5.0&lt;/version&gt;
     &lt;scope&gt;test&lt;/scope&gt;
 &lt;/dependency&gt;</code></pre>
             </div>
@@ -536,7 +541,7 @@ but was:
           <div id="panel-gradle" role="tabpanel" aria-labelledby="tab-gradle" hidden>
             <div class="code">
               <div class="bar"><span class="name">build.gradle.kts</span><button class="copy" type="button">Copy</button></div>
-              <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.4.0")</code></pre>
+              <pre><code data-lang="kotlin">testImplementation("dev.jbaby:wicket-testkit:0.5.0")</code></pre>
             </div>
           </div>
         </div>
